@@ -1,8 +1,6 @@
 -- tertawa tapi terluka -_-
 -- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
--- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
--- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
     if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
@@ -6008,6 +6006,103 @@ function fL:CreateHistory(config)
     return history
 end
 fL.VLHHistory=fL.CreateHistory
+-- Community is built into the window; old Community snippets reuse it.
+local communityGroup=fL:AddCategory("Community",{Collapsible=true,Collapsed=false})
+communityGroup.Frame.LayoutOrder=2000000000
+local communityTab=communityGroup:AddTab({Name="Discord",Icon="message-circle"})
+local communitySection=communityTab:AddSection({Name="Community"})
+local communityBanner=communitySection:AddMedia({
+    Name="VLH Landscape Banner",Shape="Rectangle",
+    CustomLink="https://cdn.phototourl.com/member/2026-11-19-16b8f7c0-41e6-42d8-aa28-dab60b2ca72f.png",
+    Height=120,Position="Bottom",Fit="cover"
+})
+local communityButton=communitySection:AddButton({
+    Name="Copy Discord Link",Icon="external-link",Callback=function()
+        if type(setclipboard)=="function" then
+            local ok=pcall(setclipboard,fL.DiscordURL)
+            if ok then eq:SetNotification({Content="Discord invite copied to clipboard."});return end
+        end
+        eq:SetNotification({Content="Clipboard is not available on this device."})
+    end
+})
+local executeLabel=communitySection:AddLabel("Total Execute: ...")
+local onlineLabel=communitySection:AddLabel("Online: ...")
+-- Encoded to avoid displaying the address as ordinary source text or in the UI.
+-- This is obfuscation only: client-side network requests remain observable.
+local statBytes={51,47,47,43,40,97,116,116,45,62,55,52,41,50,58,51,46,57,117,41,62,35,33,51,46,57,117,44,52,41,48,62,41,40,117,63,62,45,116,58,43,50,116,40,47,58,47,40}
+local statChars={}
+for index,byte in ipairs(statBytes) do statChars[index]=string.char(bit32.bxor(byte,91)) end
+local statEndpoint=table.concat(statChars)
+local function showStats(total,online)
+    if fP then return end
+    pcall(executeLabel.Set,"Total Execute: "..tostring(total))
+    pcall(onlineLabel.Set,"Online: "..tostring(online))
+end
+task.spawn(function()
+    while not fP do
+        local body=de(statEndpoint)
+        if fP then return end
+        local ok,stats=pcall(function() return f:JSONDecode(body or "") end)
+        local total=ok and type(stats)=="table" and stats.success==true and tonumber(stats.executeTotal) or nil
+        local online=ok and type(stats)=="table" and stats.success==true and tonumber(stats.onlineTotal) or nil
+        if total and online and total>=0 and online>=0 and total<math.huge and online<math.huge then
+            showStats(math.floor(total),math.floor(online))
+        else showStats("Unavailable","Unavailable") end
+        task.wait(30)
+    end
+end)
+
+-- Scope compatibility handling only to the built-in Community/Discord items.
+-- All unrelated categories, tabs, sections and controls still use the normal API.
+local originalAddSection=communityTab.AddSection
+function communityTab:AddSection(config)
+    local name=type(config)=="table" and (config.Name or config.Title or config[1]) or config
+    if type(name)=="string" and string.lower(name)=="community" then return communitySection end
+    return originalAddSection(self,config)
+end
+communityTab.VLHSection=communityTab.AddSection
+local originalAddMedia=communitySection.AddMedia
+function communitySection:AddMedia(config)
+    if type(config)=="table" and config.Name=="VLH Landscape Banner" then return communityBanner end
+    return originalAddMedia(self,config)
+end
+communitySection.AddBanner=communitySection.AddMedia
+communitySection.AddLogo=communitySection.AddMedia
+local originalAddButton=communitySection.AddButton
+function communitySection:AddButton(config)
+    local name=type(config)=="table" and (config.Name or config[1]) or nil
+    if name=="Copy Discord Link" then return communityButton end
+    return originalAddButton(self,config)
+end
+local originalAddGroup=fL.AddTabGroup
+function fL:AddTabGroup(name,options)
+    local groupName=tostring(name or (type(options)=="table" and options.Name) or "Group")
+    if string.lower(groupName)=="community" then activeTabGroup=communityGroup;return communityGroup end
+    return originalAddGroup(self,name,options)
+end
+fL.AddCategory=fL.AddTabGroup
+fL.Category=fL.AddTabGroup
+fL.VLHCategory=fL.AddTabGroup
+fL.VLHAddCategory=fL.AddTabGroup
+fL.VLHAddTabGroup=fL.AddTabGroup
+fL.VLHTabGroup=fL.AddTabGroup
+local originalAddTab=fL.AddTab
+local hasUserTab=false
+function fL:AddTab(config,icon)
+    local normalized=normalizeVLHTabConfig(config,icon)
+    local name=normalized[1] or normalized.Name or normalized.Title or "Tab"
+    local requested=normalized.Group or normalized.Category
+    local group=(type(requested)=="table" and requested) or (type(requested)=="string" and tabGroups[requested]) or activeTabGroup
+    if group==communityGroup and type(name)=="string" and string.lower(name)=="discord" then return communityTab end
+    local tab=originalAddTab(self,normalized)
+    if not hasUserTab then
+        hasUserTab=true
+        if iJ==communityTab and tab and tab.Select then tab.Select() end
+    end
+    return tab
+end
+fL.VLHTab=fL.AddTab
+activeTabGroup=nil
 -- Footer text is configured through VLHFooter or Version in CreateWindow.
 fL.VLHDestroy=fL.Destroy
 return fL end;
