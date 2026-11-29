@@ -1,6 +1,81 @@
 -- tertawa tapi terluka -_-
 -- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
+-- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
+-- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
+local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
+local function VLHMigrateFolder()
+    if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
+    local ok,oldExists=pcall(isfolder,"MugiHub")
+    if not ok then VLHFolderMigration.status="check_failed";return end
+    if not oldExists then VLHFolderMigration.status="not_needed";return end
+    local newOk,newExists=pcall(isfolder,"VeloriaHub")
+    if not newOk then VLHFolderMigration.status="check_failed";return end
+    if not newExists and type(renamefolder)=="function" then
+        pcall(renamefolder,"MugiHub","VeloriaHub")
+        local okNew,nowNew=pcall(isfolder,"VeloriaHub")
+        local okOld,nowOld=pcall(isfolder,"MugiHub")
+        if okNew and nowNew and okOld and not nowOld then
+            VLHFolderMigration.status="renamed";return
+        end
+    end
+    if type(listfiles)~="function" or type(makefolder)~="function" or
+       type(isfile)~="function" or type(readfile)~="function" or type(writefile)~="function" then
+        VLHFolderMigration.status="unsupported_copy";return
+    end
+    local function copyDirectory(oldDir,newDir,depth)
+        if depth>32 then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
+        local checked,exists=pcall(isfolder,newDir)
+        if not checked then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
+        if not exists then
+            local made=pcall(makefolder,newDir)
+            local confirmed,created=pcall(isfolder,newDir)
+            if not made or not confirmed or not created then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
+        end
+        local listed,children=pcall(listfiles,oldDir)
+        if not listed or type(children)~="table" then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
+        for _,entry in ipairs(children) do
+            if type(entry)=="string" then
+                local normalized=string.gsub(entry,"\\","/")
+                normalized=string.gsub(normalized,"/+$","")
+                local name=string.match(normalized,"([^/]+)$")
+                if not name or name=="." or name==".." then
+                    VLHFolderMigration.failed=VLHFolderMigration.failed+1
+                else
+                    local source=entry
+                    local isDirOk,isDir=pcall(isfolder,source)
+                    local isFileOk,isFile=pcall(isfile,source)
+                    if (not isDirOk or not isDir) and (not isFileOk or not isFile) then
+                        source=oldDir.."/"..name
+                        isDirOk,isDir=pcall(isfolder,source)
+                        isFileOk,isFile=pcall(isfile,source)
+                    end
+                    local dest=newDir.."/"..name
+                    if isDirOk and isDir then
+                        copyDirectory(source,dest,depth+1)
+                    elseif isFileOk and isFile then
+                        local destOk,destExists=pcall(isfile,dest)
+                        if not destOk then VLHFolderMigration.failed=VLHFolderMigration.failed+1
+                        elseif destExists then VLHFolderMigration.skipped=VLHFolderMigration.skipped+1
+                        else
+                            local readOk,content=pcall(readfile,source)
+                            if readOk and type(content)=="string" then
+                                local writeOk=pcall(writefile,dest,content)
+                                local verifyOk,verify=pcall(readfile,dest)
+                                if writeOk and verifyOk and verify==content then VLHFolderMigration.copied=VLHFolderMigration.copied+1
+                                else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
+                            else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
+                        end
+                    else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
+                end
+            else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
+        end
+    end
+    copyDirectory("MugiHub","VeloriaHub",0)
+    -- Keep original files when copying: no destructive deletion on partial failure.
+    VLHFolderMigration.status=VLHFolderMigration.failed>0 and "copy_incomplete" or "copied"
+end
+VLHMigrateFolder()
 local a=game:GetService("Players")local b=game:GetService("RunService")local c=game:GetService("TweenService")local d=game:GetService("UserInputService")local e=game:GetService("VirtualUser")local f=game:GetService("HttpService")local g=game:GetService("TextService")local h=game:GetService("GuiService")local i=a.LocalPlayer;
 local function j()if identifyexecutor then local k,
 l=pcall(identifyexecutor)if k and l then return tostring(l)end end;
@@ -1419,7 +1494,7 @@ local d7= {}
 
 local d8= {}
 
-local d9="MugiHub/Cache"local da= {}
+local d9="VeloriaHub/Cache"local da= {}
 
 local function db(aR, dc)local cQ=dc or 2166136261;
 for aJ=1,
@@ -1562,14 +1637,14 @@ for at=0,
 cP-1 do e2[at+2]=dK[dS(dR[ch+at]*255+0.5)]end;
 dG[au+1]=table.concat(e2)end;
 local e3=dF(cP, cP, dG)local aX,
-e4=pcall(function()if makefolder and isfolder then if not isfolder("MugiHub")then makefolder("MugiHub")end;
+e4=pcall(function()if makefolder and isfolder then if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
 if not isfolder(d9)then makefolder(d9)end end;
 local dr=d9 .."/ico_"..dd(cF)..".png"writefile(dr, e3)return dO(dr)end)if aX and type(e4)=="string"and e4~=""then dL[cF]=e4;
 return e4 end;
 return nil end;
 local function e5(df)if d7[df]then return d7[df]end;
 if not(writefile and isfile and readfile)then return nil end;
-local e6=dd(df)if makefolder and isfolder then pcall(function()if not isfolder("MugiHub")then makefolder("MugiHub")end;
+local e6=dd(df)if makefolder and isfolder then pcall(function()if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
 if not isfolder(d9)then makefolder(d9)end end)end;
 for I,
 e7 in ipairs( {
@@ -1812,6 +1887,10 @@ function ek.Destroy()if ej then ej:Destroy()end end;
 return ek end;
 function _:Graphic(a2, d0, a1)local ek=_:MakeIcon(a2, d0, a1)return ek end;
 local eq= {}
+function eq:GetFolderMigrationStatus()
+    local copy={} for k,v in pairs(VLHFolderMigration) do copy[k]=v end return copy
+end
+
 eq.Brand="Veloria Hub"
 eq.Prefix="VLH"
 eq.Logo="rbxassetid://117785011367332"
@@ -1926,7 +2005,7 @@ function eG:Close()task.spawn(eQ)end;
 return eG end;
 eq.Elements= {}
 
-eq.ConfigFolder="MugiHub/Configs"eq.LegacyFolder="MugiHub"eq.Loading=false;
+eq.ConfigFolder="VeloriaHub/Configs"eq.LegacyFolder="VeloriaHub"eq.Loading=false;
 eq.Flags=setmetatable( {}
 
 , {
@@ -6643,10 +6722,10 @@ hk in ipairs(qc)do pv(hk.Button, 0.15, {
 }
 
 )end end;
-local function qt()return"MugiHub/KeySystem/"..f4(tostring(p2.Name or"Default"))..".json"end;
+local function qt()return"VeloriaHub/KeySystem/"..f4(tostring(p2.Name or"Default"))..".json"end;
 local function qu(cF)if p2.Enabled~=true or not f0()then return end;
-pcall(function()if makefolder and isfolder then if not isfolder("MugiHub")then makefolder("MugiHub")end;
-if not isfolder("MugiHub/KeySystem")then makefolder("MugiHub/KeySystem")end end;
+pcall(function()if makefolder and isfolder then if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
+if not isfolder("VeloriaHub/KeySystem")then makefolder("VeloriaHub/KeySystem")end end;
 writefile(qt(), f:JSONEncode( {
     Key=cF, Mode=is, Time=os.time()
 }
