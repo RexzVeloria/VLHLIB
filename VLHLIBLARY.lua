@@ -1,5 +1,6 @@
 -- tertawa tapi terluka -_-
 -- Rexz Is Boss
+-- Veloria Hub On Top
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
@@ -6008,7 +6009,7 @@ end
 fL.VLHHistory=fL.CreateHistory
 -- Community is built into the window; old Community snippets reuse it.
 local communityGroup=fL:AddCategory("Community",{Collapsible=true,Collapsed=false})
-communityGroup.Frame.LayoutOrder=2000000000
+communityGroup.Frame.LayoutOrder=-2000000000
 local communityTab=communityGroup:AddTab({Name="Discord",Icon="message-circle"})
 local communitySection=communityTab:AddSection({Name="Community"})
 local communityBanner=communitySection:AddMedia({
