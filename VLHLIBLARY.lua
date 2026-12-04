@@ -1,5 +1,7 @@
 -- tertawa tapi terluka -_-
 -- Rexz Is Boss
+-- tertawa tapi terluka -_-
+-- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
 -- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
 -- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
@@ -3833,7 +3835,7 @@ fL.VLHAddCategory=fL.AddTabGroup
 fL.VLHAddTabGroup=fL.AddTabGroup
 fL.VLHTabGroup=fL.AddTabGroup
 function fL:SelectTab(e9)for P,
-c3 in ipairs(iI)do if c3.Name==e9 or P==e9 then c3.Select()return true end end;
+c3 in ipairs(iI)do if c3.Name==e9 or P==e9 then return c3.Select()~=false end end;
 return false end;
 function fL:Dialog(iP)if fP then return end;
 if type(iP)=="string"then iP= {
@@ -4618,7 +4620,12 @@ _:Tween(c3.Fill, 0.15, {
 }
 
 )if c3.IconImg then c3.IconImg.SetColor(Z.Sub, true)end end;
-local function k_()if iJ==kY then return end;
+local function k_()
+if kY.Locked then
+    eq:SetNotification({Type="warning",Title="Tab Locked",Content=kY.LockMessage,Delay=3})
+    return false
+end
+if iJ==kY then return true end;
 if iJ then kZ(iJ)end;
 iJ=kY;
 gM.Text=kO;
@@ -4639,13 +4646,49 @@ _:Tween(kX, 0.25, {
     TextColor3=Z.White
 }
 
-)if kU then kU.SetColor(Z.White, true)end end;
+)if kU then kU.SetColor(Z.White, true)end return true end;
+-- A client-side navigation lock, not a security boundary.
+kY.Locked=ew.Locked==true
+kY.LockMessage=tostring(ew.LockMessage or "This tab is locked.")
+local lockIcon=_:MakeIcon(kR,"svg:"..aD.Data["lock"],{
+    AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-9,0.5,0),
+    Size=UDim2.fromOffset(14,14),Color=Z.Sub,Name="TabLockIcon"
+})
+if lockIcon and lockIcon.Instance then lockIcon.Instance.Visible=kY.Locked end
+local normalLabelSize=kW.Size
+local function updateLockAppearance()
+    if lockIcon and lockIcon.Instance then lockIcon.Instance.Visible=kY.Locked end
+    kT.Visible=not kY.Locked
+    kW.Size=kY.Locked and UDim2.new(1,kV and -58 or -36,1,0) or normalLabelSize
+end
+function kY:SetLocked(value,message)
+    self.Locked=value==true
+    if message~=nil then self.LockMessage=tostring(message) end
+    updateLockAppearance()
+    if self.Locked and kQ then kX.Visible=false end
+    if self.Locked and iJ==self then
+        kZ(self);iJ=nil;gM.Text=""
+        for _,other in ipairs(iI) do
+            if other~=self and not other.Locked then other.Select();break end
+        end
+    end
+    return self.Locked
+end
+function kY:IsLocked()return self.Locked end
+function kY:Lock(message)return self:SetLocked(true,message)end
+function kY:Unlock()return self:SetLocked(false)end
+kY.VLHSetLocked=kY.SetLocked
+kY.VLHIsLocked=kY.IsLocked
+kY.VLHLock=kY.Lock
+kY.VLHUnlock=kY.Unlock
+updateLockAppearance()
+if kY.Locked and kQ then kX.Visible=false end
 kY.Fill=kS;
 kY.Indicator=kT;
 kY.Label=kW;
 kY.IconImg=kU;
 kR.Activated:Connect(function()ar(kR)k_()end)kY.Select=k_;
-if not kQ then table.insert(iI, kY)if#iI==1 then k_()end end;
+if not kQ then table.insert(iI, kY)if not iJ and not kY.Locked then k_()end end;
 function kY:AddSection(kA)
 local sectionParent=self._SectionParent or kX
 local k_=self._SearchSelect or k_
@@ -6238,12 +6281,12 @@ function kY:AddSubTab(config, icon)
     sub._Outline=outline
     sub._Label=label
     sub._Icon=iconObj
-    sub._SearchSelect=function() k_(); selectSub() end
+    sub._SearchSelect=function() if k_()~=false then selectSub() end end
     function sub:AddSection(sectionConfig)
         return kY.AddSection(self,sectionConfig)
     end
     sub.VLHSection=sub.AddSection
-    function sub:Select() k_(); selectSub() end
+    function sub:Select() if k_()==false then return false end;selectSub();return true end
     button.Activated:Connect(function() selectSub() end)
     table.insert(subTabs,sub)
     if #subTabs==1 or savedSubTab==name then selectSub(false) end
@@ -6251,7 +6294,7 @@ function kY:AddSubTab(config, icon)
 end
 function kY:SelectSubTab(name)
     for index,sub in ipairs(subTabs) do
-        if sub.Name==name or index==name then sub:Select(); return true end
+        if sub.Name==name or index==name then return sub:Select()~=false end
     end
     return false
 end
