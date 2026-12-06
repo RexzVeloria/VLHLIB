@@ -1,4 +1,4 @@
--- tertawa tapi terluka -_-
+-- tertawa tapi terluka -_- Fly
 -- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
@@ -70,6 +70,7 @@ local function VLHMigrateFolder()
         end
     end
     copyDirectory("MugiHub","VeloriaHub",0)
+    -- Keep original files when copying: no destructive deletion on partial failure.
     VLHFolderMigration.status=VLHFolderMigration.failed>0 and "copy_incomplete" or "copied"
 end
 VLHMigrateFolder()
@@ -2676,11 +2677,11 @@ local fZ=_:Create("Frame", {
     BackgroundColor3=Z.White, BackgroundTransparency=0, BorderSizePixel=0, ClipsDescendants=true, Size=UDim2.new(1, 0, 1, 0), ZIndex=1, Name="Main"
 }
 
-, fZ)_:Corner(g0, 12)local g1=_:Stroke(g0, Color3.fromRGB(72, 72, 72), 0.62, 1)local g3=_:Create("ImageLabel", {
+, fZ)_:Corner(g0, 0)local g1=_:Stroke(g0, Color3.fromRGB(72, 72, 72), 0.62, 1)local g3=_:Create("ImageLabel", {
     BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=0, ScaleType=Enum.ScaleType.Crop, ImageTransparency=0.35, Visible=false, Name="Background"
 }
 
-, g0)_:Corner(g3, 12)local g4=_:Create("Frame", {
+, g0)_:Corner(g3, 0)local g4=_:Create("Frame", {
     BackgroundColor3=Z.Black, BackgroundTransparency=0.45, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=0, Visible=false, Name="BackgroundDim"
 }
 
@@ -2950,7 +2951,7 @@ local gG=_:Create("Frame", {
 
 , g0)local gH=_:Create("Frame", {
     AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Color3.fromRGB(13, 13, 13), BackgroundTransparency=0,
-    BorderSizePixel=0, Position=UDim2.new(0, 0, 1, -42), Size=UDim2.new(1, -4, 0, 32), Name="SBC"
+    BorderSizePixel=0, Position=UDim2.new(0, 0, 1, -6), Size=UDim2.new(1, -4, 0, 32), Name="SBC"
 }
 
 , gG)_:Corner(gH, 7)local gI=_:Stroke(gH, Z.White, 0.88, 1)local gJ=_:MakeIcon(gH, "search", {
@@ -2984,29 +2985,14 @@ _:Tween(gI, 0.15, {
 }
 
 , gL)local gO=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=0, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(1, -4, 1, -80), Name="ScrollTab"
+    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=0, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(1, -4, 1, -44), Name="ScrollTab"
 }
 
 , gG)_:Create("UIListLayout", {
     Padding=UDim.new(0, 3), SortOrder=Enum.SortOrder.LayoutOrder
 }
 
-, gO)-- Two persistent controls sit in the left sidebar, above the profile bar.
-local appearanceBar=_:Create("Frame",{Name="VLHAppearanceSelector",BackgroundColor3=Z.Field,
-    BorderSizePixel=0,AnchorPoint=Vector2.new(0,1),Position=UDim2.new(0,0,1,-6),
-    Size=UDim2.new(1,-4,0,30)},gG)
-_:Corner(appearanceBar,7)_:Stroke(appearanceBar,Z.White,0.85,1)
-local function appearanceButton(choice,index)
-    local button=_:Create("TextButton",{Name="Appearance"..choice,Text=choice,Font=Enum.Font.GothamBold,
-        TextSize=10,AutoButtonColor=false,BorderSizePixel=0,
-        Position=UDim2.new((index-1)*0.5,2,0,2),Size=UDim2.new(0.5,-3,1,-4)},appearanceBar)
-    _:Corner(button,6)
-    VLHAppearanceButtons[button]=choice
-    button.Activated:Connect(function()VLHSetAppearance(choice)end)
-end
-appearanceButton("Default",1);appearanceButton("Anime",2)
-VLHSetAppearance(VLHAppearance)
-local gP=type(ew.Profile)=="table"and ew.Profile or {}
+, gO)local gP=type(ew.Profile)=="table"and ew.Profile or {}
 
 local gQ= {
     Small= {
@@ -3061,7 +3047,7 @@ local g_=_:Label(gV, {
 -- Custom VLHFooter content lives in the open center area of the bottom bar.
 local gFooterItems=_:Create("Frame", {
     AnchorPoint=Vector2.new(0.5, 0), BackgroundTransparency=1, BorderSizePixel=0,
-    Position=UDim2.new(0.5, math.floor((fH+8)/2), 0, 0), Size=UDim2.new(1, -(fH+24), 1, 0),
+    Position=UDim2.new(0.5, math.floor((fH+8-170)/2), 0, 0), Size=UDim2.new(1, -(fH+194), 1, 0),
     Name="VLHFooterContent"
 }, gV)
 local gFooterLayout=_:Create("UIListLayout", {
@@ -3177,8 +3163,27 @@ end
 if ew.Version~=nil and tostring(ew.Version)~="" then
     footerApi:AddBadge({Text=tostring(ew.Version), Background=Color3.fromRGB(23,23,23)})
 end
+-- Keep the appearance selector independent from user-configurable footer items.
+-- A selector error must not stop window/tab construction; report it to the console.
+local appearanceOk,appearanceErr=pcall(function()
+    local bar=_:Create("Frame",{Name="VLHAppearanceSelector",BackgroundColor3=Z.Field,
+        BorderSizePixel=0,AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-34,0.5,0),
+        Size=UDim2.fromOffset(142,30)},gV)
+    _:Corner(bar,7)_:Stroke(bar,Z.White,0.85,1)
+    local function makeAppearanceButton(choice,index)
+        local button=_:Create("TextButton",{Name="Appearance"..choice,Text=choice,Font=Enum.Font.GothamBold,
+            TextSize=10,AutoButtonColor=false,BorderSizePixel=0,BackgroundColor3=Z.Field,TextColor3=Z.Sub,
+            Position=UDim2.new((index-1)*0.5,2,0,2),Size=UDim2.new(0.5,-3,1,-4)},bar)
+        _:Corner(button,6)
+        VLHAppearanceButtons[button]=choice
+        button.Activated:Connect(function()VLHSetAppearance(choice)end)
+    end
+    makeAppearanceButton("Default",1);makeAppearanceButton("Anime",2)
+    VLHSetAppearance(VLHAppearance)
+end)
+if not appearanceOk then warn("[VLH] Appearance selector: "..tostring(appearanceErr)) end
 -- No subscription or lifetime badge in the footer.
--- Three resize hitboxes: right edge, bottom edge and bottom-right corner.
+-- Resize from the bottom-right corner only.
 -- Keep the top-left fixed so dragging down actually grows downward.
 local resizeEnabled=ew.Resizable~=false and ew.Resize~=false and ew.ResizeHandle~=false
 local resizeHandle=_:Create("TextButton", {
@@ -3187,18 +3192,6 @@ local resizeHandle=_:Create("TextButton", {
     AnchorPoint=Vector2.new(1,1), Position=UDim2.new(1,0,1,0),
     Size=UDim2.fromOffset(28,28), Visible=resizeEnabled, ZIndex=90
 }, g0)
-local resizeBottom=_:Create("TextButton", {
-    Name="VLHResizeBottom",Text="",AutoButtonColor=false,
-    BackgroundTransparency=1,BorderSizePixel=0,Active=true,
-    AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,0),
-    Size=UDim2.new(1,-48,0,22),Visible=resizeEnabled,ZIndex=89
-},g0)
-local resizeRight=_:Create("TextButton", {
-    Name="VLHResizeRight",Text="",AutoButtonColor=false,
-    BackgroundTransparency=1,BorderSizePixel=0,Active=true,
-    AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,0,0,38),
-    Size=UDim2.new(0,22,1,-76),Visible=resizeEnabled,ZIndex=89
-},g0)
 local resizeDragging=false
 local resizeStartPointer=nil
 local resizeStartSize=nil
@@ -3227,8 +3220,6 @@ local function beginResize(input,axis)
     end
 end
 resizeHandle.InputBegan:Connect(function(input)beginResize(input,"both")end)
-resizeBottom.InputBegan:Connect(function(input)beginResize(input,"vertical")end)
-resizeRight.InputBegan:Connect(function(input)beginResize(input,"horizontal")end)
 fR(d.InputChanged:Connect(function(input)
     if not resizeDragging or not resizeStartPointer or not resizeStartSize or not resizeStartPosition then return end
     if input.UserInputType~=Enum.UserInputType.MouseMovement and input.UserInputType~=Enum.UserInputType.Touch then return end
@@ -3256,7 +3247,7 @@ fR(d.InputEnded:Connect(function(input)
 end))
 local h0=nil;
 local function h1(a0)gS=gR(a0)local co=gQ[gS]gV.Size=UDim2.new(1, 0, 0, co.Footer)gY.Size=UDim2.new(0, co.Avatar, 0, co.Avatar)g_.Position=UDim2.new(0, co.Avatar+22, 0, 0)g_.Size=UDim2.new(0, math.max(30,fH-co.Avatar-28), 1, 0)g_.TextSize=co.Text;
-gO.Size=UDim2.new(1, -4, 1, -80)end;
+gO.Size=UDim2.new(1, -4, 1, -44)end;
 local function h2(h3, h4)gT=h3==true;
 if tonumber(h4)then gU=math.clamp(tonumber(h4), 1, 30)end;
 if h0 then pcall(function()h0:Cancel()end)h0=nil end;
@@ -3279,7 +3270,7 @@ g_.TextStrokeTransparency=1 end end;
 h1(gS)if gT then h2(true)end;
 task.spawn(function()local k, z=pcall(function()return a:GetUserThumbnailAsync(i.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)end)if k and z then gY.Image=z end end)local h5=_:Create("Frame", {
     BackgroundColor3=Color3.fromRGB(14, 14, 14), BackgroundTransparency=0, BorderSizePixel=0, ClipsDescendants=true,
-    AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 5, 1, -132), Size=UDim2.new(0, fH-4, 0, 0),
+    AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 5, 1, -96), Size=UDim2.new(0, fH-4, 0, 0),
     Visible=false, ZIndex=20, Name="SearchPopup"
 }
 
@@ -3924,8 +3915,6 @@ end
 function fL:SetResizable(value)
     resizeEnabled=value~=false
     resizeHandle.Visible=resizeEnabled
-    resizeBottom.Visible=resizeEnabled
-    resizeRight.Visible=resizeEnabled
     if not resizeEnabled then resizeDragging=false;resizeActiveInput=nil end
     return resizeEnabled
 end
