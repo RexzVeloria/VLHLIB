@@ -1,6 +1,8 @@
--- tertawa tapi terluka -_- Fly
+-- tertawa tapi terluka -_-
 -- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
+-- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
+-- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
     if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
@@ -3166,19 +3168,40 @@ end
 -- Keep the appearance selector independent from user-configurable footer items.
 -- A selector error must not stop window/tab construction; report it to the console.
 local appearanceOk,appearanceErr=pcall(function()
-    local bar=_:Create("Frame",{Name="VLHAppearanceSelector",BackgroundColor3=Z.Field,
-        BorderSizePixel=0,AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-34,0.5,0),
-        Size=UDim2.fromOffset(142,30)},gV)
-    _:Corner(bar,7)_:Stroke(bar,Z.White,0.85,1)
+    -- Construct both buttons before attaching callbacks. Explicit colours and
+    -- ZIndex keep the controls visible and above the footer contents.
+    local bar=Instance.new("Frame")
+    bar.Name="VLHAppearanceSelector"
+    bar.BackgroundColor3=Z.Field
+    bar.BorderSizePixel=0
+    bar.AnchorPoint=Vector2.new(1,0.5)
+    bar.Position=UDim2.new(1,-34,0.5,0)
+    bar.Size=UDim2.fromOffset(142,30)
+    bar.ZIndex=70
+    bar.Parent=gV
     local function makeAppearanceButton(choice,index)
-        local button=_:Create("TextButton",{Name="Appearance"..choice,Text=choice,Font=Enum.Font.GothamBold,
-            TextSize=10,AutoButtonColor=false,BorderSizePixel=0,BackgroundColor3=Z.Field,TextColor3=Z.Sub,
-            Position=UDim2.new((index-1)*0.5,2,0,2),Size=UDim2.new(0.5,-3,1,-4)},bar)
-        _:Corner(button,6)
-        VLHAppearanceButtons[button]=choice
-        button.Activated:Connect(function()VLHSetAppearance(choice)end)
+        local button=Instance.new("TextButton")
+        button.Name="Appearance"..choice
+        button.Text=choice
+        button.Font=Enum.Font.GothamBold
+        button.TextSize=10
+        button.TextColor3=Z.White
+        button.AutoButtonColor=false
+        button.BackgroundColor3=Z.Field
+        button.BorderSizePixel=0
+        button.Position=UDim2.new((index-1)*0.5,2,0,2)
+        button.Size=UDim2.new(0.5,-3,1,-4)
+        button.ZIndex=71
+        button.Active=true
+        button.Parent=bar
+        return button
     end
-    makeAppearanceButton("Default",1);makeAppearanceButton("Anime",2)
+    local defaultButton=makeAppearanceButton("Default",1)
+    local animeButton=makeAppearanceButton("Anime",2)
+    VLHAppearanceButtons[defaultButton]="Default"
+    VLHAppearanceButtons[animeButton]="Anime"
+    defaultButton.Activated:Connect(function()VLHSetAppearance("Default")end)
+    animeButton.Activated:Connect(function()VLHSetAppearance("Anime")end)
     VLHSetAppearance(VLHAppearance)
 end)
 if not appearanceOk then warn("[VLH] Appearance selector: "..tostring(appearanceErr)) end
