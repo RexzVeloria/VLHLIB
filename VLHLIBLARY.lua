@@ -1,4 +1,4 @@
- 
+ -- Sick
  
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
  
