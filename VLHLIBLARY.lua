@@ -1,7578 +1,5637 @@
- 
- 
-local VLH_DEFAULT_FONT_MODE = "Minecraft"
- 
- 
-local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
-local function VLHMigrateFolder()
-    if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
-    local ok,oldExists=pcall(isfolder,"MugiHub")
-    if not ok then VLHFolderMigration.status="check_failed";return end
-    if not oldExists then VLHFolderMigration.status="not_needed";return end
-    local newOk,newExists=pcall(isfolder,"VeloriaHub")
-    if not newOk then VLHFolderMigration.status="check_failed";return end
-    if not newExists and type(renamefolder)=="function" then
-        pcall(renamefolder,"MugiHub","VeloriaHub")
-        local okNew,nowNew=pcall(isfolder,"VeloriaHub")
-        local okOld,nowOld=pcall(isfolder,"MugiHub")
-        if okNew and nowNew and okOld and not nowOld then
-            VLHFolderMigration.status="renamed";return
+-- The King
+-- Rexz
+
+-- Single selected-pet preview follows the dropdown; no picture pagination.
+-- Inventory performance fix: no callback refresh loop; unchanged lists/images are reused.
+-- Frost inventory picker: automatic owned-pet list and real game sprite thumbnails.
+-- Strict silent shooting fix: Silent Snipe ON never auto-falls back to line/scope.
+-- Veloria Hub Premium - Blizzard Event update; native VLHLIB configuration
+-- All feature tabs are unlocked. Native library configuration only.
+-- Farming and Kaitun support exact multi-rarity selections.
+-- Remote library only; no embedded library and no local-library fallback.
+-- ESP rarity selection is independent from snipe rarity selection.
+-- Notifications and menu controls are supplied by the linked VLHLIB.
+-- World ESP uses Roblox BillboardGui/Highlight; these are not notification popups.
+
+-- 1. Services, executor capabilities, and runtime defaults
+local players = game:GetService("Players")
+local replicatedStorage = game:GetService("ReplicatedStorage")
+local collectionService = game:GetService("CollectionService")
+local runService = game:GetService("RunService")
+local userInputService = game:GetService("UserInputService")
+local tweenService = game:GetService("TweenService")
+local httpService = game:GetService("HttpService")
+local virtualInputManager = game:GetService("VirtualInputManager")
+local guiService = game:GetService("GuiService")
+local virtualUser = game:GetService("VirtualUser")
+local statsService = game:GetService("Stats")
+local EXPECTED_PLACE_ID = 134649509355224
+
+local TIMING = {
+    RetryGap = 0.5,
+    ShotWait = 0.45,
+    MaxLock = 13,
+    ModeMisses = 5,
+    EdgeX = 31,
+    RangeMargin = 4,
+    LaneOffset = 16,
+    BagProbe = 60,
+    FullMisses = 3,
+    AimGap = 45,
+    TapDelay = 0.35,
+    ProbeEarly = 0.7,
+    ScopeEarly = 1,
+    LowerWait = 12,
+    WatchEvery = 5,
+    QuestWait = 8,
+}
+
+local environment = type(getgenv) == "function" and getgenv() or _G
+local Features = {} -- Optional feature state; kept in one namespace to avoid excessive top-level locals.
+
+-- Startup state is recorded in memory only. No console output.
+-- Yielding between stages keeps startup cooperative.
+Features.MaxLogEntries = 500
+function Features.StartupCheckpoint(stage)
+    Features.StartupStage = stage
+    environment.ADONIS_SFA_STARTUP = stage
+    task.wait()
+end
+Features.StartupCheckpoint("01 - script started")
+
+local function firstAvailableFunction(...)
+    for i = 1, select("#", ...) do
+        local candidateFunction = select(i, ...)
+
+        if type(candidateFunction) == "function" then
+            return candidateFunction
         end
     end
-    if type(listfiles)~="function" or type(makefolder)~="function" or
-       type(isfile)~="function" or type(readfile)~="function" or type(writefile)~="function" then
-        VLHFolderMigration.status="unsupported_copy";return
-    end
-    local function copyDirectory(oldDir,newDir,depth)
-        if depth>32 then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
-        local checked,exists=pcall(isfolder,newDir)
-        if not checked then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
-        if not exists then
-            local made=pcall(makefolder,newDir)
-            local confirmed,created=pcall(isfolder,newDir)
-            if not made or not confirmed or not created then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
-        end
-        local listed,children=pcall(listfiles,oldDir)
-        if not listed or type(children)~="table" then VLHFolderMigration.failed=VLHFolderMigration.failed+1;return end
-        for _,entry in ipairs(children) do
-            if type(entry)=="string" then
-                local normalized=string.gsub(entry,"\\","/")
-                normalized=string.gsub(normalized,"/+$","")
-                local name=string.match(normalized,"([^/]+)$")
-                if not name or name=="." or name==".." then
-                    VLHFolderMigration.failed=VLHFolderMigration.failed+1
-                else
-                    local source=entry
-                    local isDirOk,isDir=pcall(isfolder,source)
-                    local isFileOk,isFile=pcall(isfile,source)
-                    if (not isDirOk or not isDir) and (not isFileOk or not isFile) then
-                        source=oldDir.."/"..name
-                        isDirOk,isDir=pcall(isfolder,source)
-                        isFileOk,isFile=pcall(isfile,source)
-                    end
-                    local dest=newDir.."/"..name
-                    if isDirOk and isDir then
-                        copyDirectory(source,dest,depth+1)
-                    elseif isFileOk and isFile then
-                        local destOk,destExists=pcall(isfile,dest)
-                        if not destOk then VLHFolderMigration.failed=VLHFolderMigration.failed+1
-                        elseif destExists then VLHFolderMigration.skipped=VLHFolderMigration.skipped+1
-                        else
-                            local readOk,content=pcall(readfile,source)
-                            if readOk and type(content)=="string" then
-                                local writeOk=pcall(writefile,dest,content)
-                                local verifyOk,verify=pcall(readfile,dest)
-                                if writeOk and verifyOk and verify==content then VLHFolderMigration.copied=VLHFolderMigration.copied+1
-                                else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
-                            else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
-                        end
-                    else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
-                end
-            else VLHFolderMigration.failed=VLHFolderMigration.failed+1 end
-        end
-    end
-    copyDirectory("MugiHub","VeloriaHub",0)
-     
-    VLHFolderMigration.status=VLHFolderMigration.failed>0 and "copy_incomplete" or "copied"
 end
-VLHMigrateFolder()
-local a=game:GetService("Players")local b=game:GetService("RunService")local c=game:GetService("TweenService")local d=game:GetService("UserInputService")local e=game:GetService("VirtualUser")local f=game:GetService("HttpService")local g=game:GetService("TextService")local h=game:GetService("GuiService")local i=a.LocalPlayer;
-local function j()if identifyexecutor then local k,
-l=pcall(identifyexecutor)if k and l then return tostring(l)end end;
-if getexecutorname then local k,
-l=pcall(getexecutorname)if k and l then return tostring(l)end end;
-return"Unknown"end;
-local function m()local k,
-n=pcall(function()return os.date("!%Y-%m-%dT%H:%M:%SZ")end)return k and n or"1970-01-01T00:00:00Z"end;
-local function o(p)return type(p)=="number"and p or 0xE6E6E6 end;
-local q= {}
 
-q.__index=q;
-function q.new(r, s)s=s or {}
+local writeFile = firstAvailableFunction(writefile, environment.writefile)
+local readFile = firstAvailableFunction(readfile, environment.readfile)
+local isFile = firstAvailableFunction(isfile, environment.isfile)
+local makeFolder = firstAvailableFunction(makefolder, environment.makefolder)
+local isFolder = firstAvailableFunction(isfolder, environment.isfolder)
+local asset = firstAvailableFunction(getcustomasset, getsynasset)
+local requestFunction = request
+local httpRequest = http_request
 
-local self=setmetatable( {}
-
-, q)self.Name=r or"Config"self.Enabled=s.Enabled~=false;
-self.URL=s.URL or""self.Username=s.Username or"Veloria Hub"self.AvatarURL=s.AvatarURL or""self.SendPlayer=s.SendPlayer~=false;
-self.SendGame=s.SendGame~=false;
-self.Timestamp=s.Timestamp~=false;
-self.RateDelay=s.RateDelay or 2;
-self.QueueMax=s.QueueMax or 50;
-self.Color=s.Color or 0xE6E6E6;
-self._queue= {}
-
-self._events= {}
-
-self._listeners= {}
-
-self._stats= {
-    sent=0,
-    failed=0,
-    dropped=0
+local Executor = {
+    writefile = writeFile,
+    readfile = readFile,
+    isfile = isFile,
+    makefolder = makeFolder,
+    isfolder = isFolder,
+    asset = asset,
+    request = firstAvailableFunction(
+        requestFunction,
+        httpRequest,
+        environment.request,
+        type(syn) == "table" and syn.request or nil,
+        type(http) == "table" and http.request or nil
+    ),
+    clipboard = firstAvailableFunction(setclipboard, toclipboard, set_clipboard),
+    identify = firstAvailableFunction(identifyexecutor, getexecutorname),
+    firesignal = firstAvailableFunction(firesignal, environment.firesignal),
+    getconnections = firstAvailableFunction(getconnections, get_signal_cons),
+    click = firstAvailableFunction(mouse1click, environment.mouse1click),
+    identity = firstAvailableFunction(setthreadidentity, set_thread_identity, setidentity),
+    getidentity = firstAvailableFunction(getthreadidentity, get_thread_identity, getidentity),
 }
 
-self._lastSent=0;
-self._processing=false;
-self._playerCache=nil;
-self._gameCache=nil;
-self:_StartWorker()return self end;
-function q:_CanSend()if not self.Enabled then return false end;
-if self.URL==""then return false end;
-local t=syn and syn.request or http and http.request or request or http_request;
-return t~=nil end;
-function q:_GetPlayer()if self._playerCache then return self._playerCache end;
-local k,
-u=pcall(function()return {
-    Username=i.Name, DisplayName=i.DisplayName, UserId=i.UserId
-}
-
-end)self._playerCache=k and u or {
-    Username="?",
-    DisplayName="?",
-    UserId=0
-}
-
-return self._playerCache end;
-function q:_GetGame()if self._gameCache then return self._gameCache end;
-local k,
-u=pcall(function()return {
-    PlaceId=game.PlaceId, JobId=game.JobId, Executor=j()
-}
-
-end)self._gameCache=k and u or {
-    PlaceId=0,
-    JobId="?",
-    Executor="?"
-}
-
-return self._gameCache end;
-function q:_BuildFields(v)local w= {}
-
-if v then for x,
-l in pairs(v)do if type(x)=="string"and type(l)~="table"and type(l)~="function"then table.insert(w, {
-    name=tostring(x), value="```"..tostring(l).."```", inline=true
-}
-
-)end end end;
-if self.SendPlayer then local y=self:_GetPlayer()table.insert(w, {
-    name="Username", value=y.Username.." ("..y.DisplayName..")", inline=true
-}
-
-)table.insert(w, {
-    name="User ID", value="```"..tostring(y.UserId).."```", inline=true
-}
-
-)local k,
-z=pcall(function()return a:GetUserThumbnailAsync(y.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)end)if k and z then table.insert(w, {
-    name="Avatar", value="[View]("..z..")", inline=true
-}
-
-)end end;
-if self.SendGame then local A=self:_GetGame()table.insert(w, {
-    name="Place ID", value="```"..tostring(A.PlaceId).."```", inline=true
-}
-
-)table.insert(w, {
-    name="Job ID", value="```"..tostring(A.JobId): sub(1, 18).."...```", inline=true
-}
-
-)if A.Executor~="Unknown"then table.insert(w, {
-    name="Executor", value="```"..A.Executor.."```", inline=true
-}
-
-)end end;
-return w end;
-function q:_DoPost(B)local t=syn and syn.request or http and http.request or request or http_request;
-if not t then self._stats.failed=self._stats.failed+1;
-return false end;
-local k,
-C=pcall(f.JSONEncode, f, B)if not k then self._stats.failed=self._stats.failed+1;
-return false end;
-local D,
-u=pcall(function()return t( {
-    Url=self.URL, Method="POST", Headers= {
-        ["Content-Type"]="application/json"
-    }
-    , Body=C
-}
-
-)end)if not D then self._stats.failed=self._stats.failed+1;
-return false end;
-local E=u and(u.StatusCode or u.status_code)if E and E>=400 then self._stats.failed=self._stats.failed+1;
-return false end;
-self._stats.sent=self._stats.sent+1;
-return true end;
-function q:_Enqueue(B)if#self._queue>=self.QueueMax then self._stats.dropped=self._stats.dropped+1;
-return false end;
-table.insert(self._queue, B)return true end;
-function q:_StartWorker()task.spawn(function()while true do task.wait(0.5)if#self._queue>0 and not self._processing then if tick()-self._lastSent>=self.RateDelay then self._processing=true;
-local F=table.remove(self._queue, 1)if F then self:_DoPost(F)end;
-self._lastSent=tick()self._processing=false end end end end)end;
-function q:_FireListeners(G, v)local H=self._listeners[G]if H then for I,
-J in ipairs(H)do pcall(J, v)end end;
-local K=self._listeners["*"]if K then for I,
-J in ipairs(K)do pcall(J, G, v)end end end;
-function q:_MakePayload(L)local y= {
-    username=self.Username,
-    embeds= {
-        L
-    }
-}
-
-if self.AvatarURL~=""then y.avatar_url=self.AvatarURL end;
-return y end;
-function q:RegisterEvent(r, M)M=M or {}
-
-self._events[r]= {
-    title=M.title or M.Title or r,
-    color=M.color or M.Color or self.Color
-}
-
-end;
-function q:On(G, J)if not self._listeners[G]then self._listeners[G]= {}
-
-end;
-table.insert(self._listeners[G], J)end;
-function q:Send(G, v)if not self:_CanSend()then return false end;
-self:_FireListeners(G, v)local M=self._events[G]or {
-    title=tostring(G),
-    color=self.Color
-}
-
-local L= {
-    title=M.title,
-    color=o(M.color),
-    fields=self: _BuildFields(v)
-}
-
-if self.Timestamp then L.timestamp=m()end;
-return self:_Enqueue(self:_MakePayload(L))end;
-function q:SendEmbed(N)if not self:_CanSend()then return false end;
-local L= {
-    title=N.Title or N.title or"Embed",
-    description=N.Description or N.description or"",
-    color=o(N.Color or N.color or self.Color),
-    fields=N.Fields or N.fields or {}
-}
-
-if N.Footer or N.footer then L.footer= {
-    text=N.Footer or N.footer
-}
-
-end;
-if N.Author or N.author then L.author= {
-    name=N.Author or N.author
-}
-
-end;
-if N.Thumbnail or N.thumbnail then L.thumbnail= {
-    url=N.Thumbnail or N.thumbnail
-}
-
-end;
-if N.Image or N.image then L.image= {
-    url=N.Image or N.image
-}
-
-end;
-if self.Timestamp then L.timestamp=m()end;
-return self:_Enqueue(self:_MakePayload(L))end;
-function q:SendEmbeds(H)if not self:_CanSend()then return false end;
-local O= {}
-
-for P,
-N in ipairs(H)do if P>10 then break end;
-local Q= {
-    title=N.Title or N.title or"Embed "..P,
-    description=N.Description or N.description or"",
-    color=o(N.Color or N.color or self.Color),
-    fields=N.Fields or N.fields or {}
-}
-
-if self.Timestamp then Q.timestamp=m()end;
-table.insert(O, Q)end;
-local y= {
-    username=self.Username,
-    embeds=O
-}
-
-if self.AvatarURL~=""then y.avatar_url=self.AvatarURL end;
-return self:_Enqueue(y)end;
-function q:SendRaw(B)if not self:_CanSend()then return false end;
-return self:_Enqueue(B)end;
-function q:SendContent(R)if not self:_CanSend()then return false end;
-return self:_Enqueue( {
-    username=self.Username, content=tostring(R)
-}
-
-)end;
-function q:Flush()task.spawn(function()while#self._queue>0 do local F=table.remove(self._queue, 1)if F then self:_DoPost(F)end;
-task.wait(0.5)end end)end;
-function q:ClearQueue()self._stats.dropped=self._stats.dropped+#self._queue;
-self._queue= {}
-
-end;
-function q:GetStats()return {
-    sent=self._stats.sent,
-    failed=self._stats.failed,
-    queued=#self._queue,
-    dropped=self._stats.dropped
-}
-
-end;
-function q:GetPlayerInfo()return self:_GetPlayer()end;
-function q:GetGameInfo()return self:_GetGame()end;
-function q:Configure(s)for x,
-l in pairs(s)do self[x]=l end end;
-function q:SetEnabled(S)self.Enabled=S==true end;
-function q:SetURL(T)self.URL=T or""end;
-local U= {}
-
-U._configs= {}
-
-function U:NewConfig(r, s)local p=q.new(r, s)self._configs[r]=p;
-return p end;
-function U:Get(r)return self._configs[r]end;
-function U:AttachToLibrary(V, W)local s=type(W)=="string"and self._configs[W]or W;
-if not s or not V then return end;
-if V.SetNotification then local X=V.SetNotification;
-V.SetNotification=function(Y, p)local R=p.Content or p[1]or""if R~=""then s:Send("Notification", {
-    message=R
-}
-
-)end;
-return X(Y, p)end end end;
-local Z= {
-    Accent=Color3.fromRGB(255, 255, 255),
-    AccentSoft=Color3.fromRGB(205, 205, 205),
-    Dark=Color3.fromRGB(5, 5, 5),
-    Panel=Color3.fromRGB(10, 10, 10),
-    Field=Color3.fromRGB(8, 8, 8),
-    Text=Color3.fromRGB(242, 242, 242),
-    Sub=Color3.fromRGB(195, 195, 195),
-    Off=Color3.fromRGB(46, 46, 46),
-    Red=Color3.fromRGB(226, 52, 60),
-    RedHover=Color3.fromRGB(255, 84, 92),
-    White=Color3.fromRGB(255, 255, 255),
-    Black=Color3.fromRGB(0, 0, 0)
-}
-
-local _= {}
-local VLHAppearance="Anime"
-local VLHAppearancePanels={}
-local VLHAppearanceSelectors={}
-local VLHSetAppearance
-
-do _.ColorRGB=Z.Accent;
-_.Theme=Z;
-_.DefaultIcon="rbxassetid://117785011367332"_.GradientWhite=ColorSequence.new( {
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(176, 176, 176))
-}
-
-)_.GradientBorder=ColorSequence.new( {
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(235, 235, 235)), ColorSequenceKeypoint.new(0.25, Color3.fromRGB(38, 38, 38)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)), ColorSequenceKeypoint.new(0.75, Color3.fromRGB(38, 38, 38)), ColorSequenceKeypoint.new(1, Color3.fromRGB(235, 235, 235))
-}
-
-)_.GradientWindow=ColorSequence.new( {
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(5, 5, 5)), ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 5, 5))
-}
-
-)_.GradientLine=ColorSequence.new( {
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255))
-}
-
-)_.FadeEnds=NumberSequence.new( {
-    NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1)
-}
-
-)
- 
- 
- 
-_.FontMode="Normal"
-local fontRoots=setmetatable({}, {__mode="k"})
-local originalFontFaces=setmetatable({}, {__mode="k"})
-local function isFontObject(object)
-    return object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")
+if type(environment.SFATestStop) == "function" then
+    Features.StartupCheckpoint("02 - stopping previous script")
+    pcall(environment.SFATestStop)
 end
-local function applyFontToObject(object)
-    if not isFontObject(object) then return end
-    if _.FontMode=="Minecraft" then
-        if originalFontFaces[object]==nil then originalFontFaces[object]=object.FontFace end
-        object.Font=Enum.Font.Arcade
-    else
-        local original=originalFontFaces[object]
-        if original~=nil then object.FontFace=original;originalFontFaces[object]=nil end
+Features.StartupCheckpoint("03 - waiting for game remotes")
+
+local localPlayer = players.LocalPlayer
+local remotes = replicatedStorage:WaitForChild("Remotes", 15)
+
+if not remotes then
+    environment.ADONIS_SFA_ERROR = "ReplicatedStorage.Remotes was not found. Are you in the correct game?"
+    return
+end
+
+local DEFAULT_SETTINGS = {
+    AutoCycle = false,
+    CycleTrain = 60,
+    CycleSnipes = 5,
+    AutoSnipe = false,
+    SilentSnipe = true,
+    AutoTrain = false,
+    AutoTapBoost = true,
+    AutoEquipBest = true,
+    AutoSellAll = false,
+    AutoSellIncome = false,
+    SellIncome = 1000,
+    SellIncomeEvery = 60,
+    SellAllEvery = 60,
+    Language = "English",
+    AutoBuyGun = false,
+    AutoUpTarget = false,
+    AutoUpFarm = false,
+    AutoIndex = false,
+    AutoQuest = false,
+    AutoReroll = false,
+    AutoCollectIndex = false,
+    HideOtherPets = false,
+    AutoOffline = false,
+    AntiAFK = true,
+    PetPopup = true,
+    AutoFrostMoths = false,
+    FrostMothKind = "All",
+    FrostShotInterval = 1,
+    AutoFrostClaim = false,
+    FrostPetId = "",
+    FrostRollStep = "1000 shards (x1)",
+    AutoFrostRoll = false,
+    AutoKaitun = false,
+    KaitunGoalStage = 0,
+    KaitunTrainSeconds = 60,
+    KaitunShots = 5,
+    KaitunSellOverflow = true,
+    KaitunQuests = false,
+    TargetFilter = false,
+    TargetRarities = {
+        "Common",
+        "Uncommon",
+        "Rare",
+        "Epic",
+        "Legendary",
+        "Mythic",
+        "Humanoid",
+        "Secret",
+        "Ancient",
+        "Divine",
+        "Ethereal",
+        "Cosmic",
+        "Eternal",
+        "Infinite",
+        "Mystery",
+        "Scaled",
+        "Event",
+    },
+    KaitunRarities = {
+        "Common",
+        "Uncommon",
+        "Rare",
+        "Epic",
+        "Legendary",
+        "Mythic",
+        "Humanoid",
+        "Secret",
+        "Ancient",
+        "Divine",
+        "Ethereal",
+        "Cosmic",
+        "Eternal",
+        "Infinite",
+        "Mystery",
+        "Scaled",
+        "Event",
+    },
+    KaitunPriority = "Rarest",
+    TargetNames = "",
+    TargetStage = "Highest reachable",
+    TargetPriority = "Rarity",
+    ProtectRarePets = true,
+    ProtectTier = "Mythic",
+    ProtectMutations = true,
+    ESPAnimals = false,
+    ESPUseFilter = false,
+    ESPHighlight = true,
+    ESPDistance = 1500,
+    ESPLimit = 40,
+    ESPRefresh = 0.5,
+    -- Exact rarity selections for ESP, independent from the farming filter.
+    -- Empty selection intentionally means no animal labels.
+    ESPRarities = {
+        "Common",
+        "Uncommon",
+        "Rare",
+        "Epic",
+        "Legendary",
+        "Mythic",
+        "Humanoid",
+        "Secret",
+        "Ancient",
+        "Divine",
+        "Ethereal",
+        "Cosmic",
+        "Eternal",
+        "Infinite",
+        "Mystery",
+        "Scaled",
+        "Event",
+    },
+    AutoFreeChest = false,
+}
+
+local State = {
+    Running = true,
+    MenuKey = "RightControl",
+    status = "Idle",
+    pets = {},
+    kills = 0,
+    shots = 0,
+    mode = 1,
+    miss = 0,
+    lastKill = os.clock(),
+    readyAt = 0,
+    loaded = {},
+}
+
+for key, value in pairs(DEFAULT_SETTINGS) do
+    State[key] = value
+end
+
+environment.ADONIS_SFA = State -- Legacy runtime compatibility.
+environment.VELORIA_HUB = State
+local connections = {}
+
+-- 2. Connections, logging, and config persistence
+local function connectManaged(signal, callback)
+    local ok, result = pcall(function()
+        return signal:Connect(callback)
+    end)
+
+    if ok and result then
+        connections[#connections + 1] = result
+        return result
     end
 end
-function _:SetFontMode(mode)
-    local value=string.lower(tostring(mode or ""))
-    if value=="minecraft" or value=="pixel" or value=="arcade" then value="Minecraft"
-    elseif value=="normal" or value=="default" or value=="biasa" then value="Normal"
-    else return false,"Font mode must be Normal or Minecraft" end
-    _.FontMode=value
-    for root in pairs(fontRoots) do
-        if root.Parent then
-            for _,object in ipairs(root:GetDescendants()) do
-                pcall(applyFontToObject,object)
-            end
-        end
-    end
-    return true
+
+local function formatInteger(value)
+    return string.format("%.0f", tonumber(value) or 0)
 end
-function _:GetFontMode() return _.FontMode end
-function _:RegisterFontRoot(root)
-    if fontRoots[root] then return end
-    fontRoots[root]=true
-    root.DescendantAdded:Connect(function(object)
-        if isFontObject(object) then
-             
-             
-            task.defer(function()
-                if object.Parent and object:IsDescendantOf(root) and _.FontMode=="Minecraft" then
-                    pcall(applyFontToObject,object)
-                end
-            end)
+
+local function ensureLogFolder()
+    pcall(function()
+        if Executor.makefolder and not (Executor.isfolder and Executor.isfolder("VeloriaHub-Logs")) then
+            Executor.makefolder("VeloriaHub-Logs")
         end
     end)
 end
-_:SetFontMode(VLH_DEFAULT_FONT_MODE)
- 
-local VLH_FIXED_BACKGROUND="https://cdn.phototourl.com/member/2026-11-30-527c3bfd-a11b-4588-8a8e-433baafac4ce.png"
-local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true,DropdownModal=true}
- 
-VLHSetAppearance=function(mode)
-    local requested=string.lower(tostring(mode or ""))
-    if requested~="anime" and requested~="default" then return false end
-    VLHAppearance=requested=="anime" and "Anime" or "Default"
-    for panel in pairs(VLHAppearancePanels) do
-        pcall(function()panel.ImageTransparency=VLHAppearance=="Anime" and 0.12 or 1 end)
+
+local sessionStartedAt = os.clock()
+local logEntries = {}
+local logDirty = false
+local logFileName = "test_v11_" .. formatInteger(os.time()) .. ".txt"
+
+local function appendLog(message, ...)
+    local formattedMessage = message
+    local formatSucceeded = true
+
+    if select("#", ...) > 0 then
+        formatSucceeded, formattedMessage = pcall(string.format, message, ...)
     end
-    for selector,refresh in pairs(VLHAppearanceSelectors) do
-        if selector.Parent then pcall(refresh) else VLHAppearanceSelectors[selector]=nil end
+
+    local text = string.format(
+        "[%7.2f] %s",
+        os.clock() - sessionStartedAt,
+        formatSucceeded and formattedMessage or tostring(message)
+    )
+    logEntries[#logEntries + 1] = text
+    if #logEntries > Features.MaxLogEntries then
+        table.remove(logEntries, 1)
     end
+    logDirty = true
+    -- Retain the bounded log for Save Log, without writing to the console.
+end
+
+local function saveLog()
+    if not Executor.writefile then
+        return false
+    end
+
+    ensureLogFolder()
+    local joined = table.concat(logEntries, "\n")
+
+    local logSaved = pcall(Executor.writefile, "VeloriaHub-Logs/" .. logFileName, joined)
+        or pcall(Executor.writefile, "SFA_" .. logFileName, joined)
+
+    if logSaved then
+        logDirty = false
+    end
+
+    return logSaved
+end
+
+local function reportAction(title, content)
+    if State.OnReport then
+        pcall(State.OnReport, title, content)
+    end
+end
+
+-- Configuration storage, selection, import/export, auto-load and auto-save
+-- are supplied by VLHLIB. The script only keeps runtime feature state.
+Features.StartupCheckpoint("04 - native library configuration selected")
+Features.StartupCheckpoint("05 - defining game helpers")
+
+-- 3. Player state and movement helpers
+local function getPlayerAttribute(attribute)
+    return localPlayer:GetAttribute(attribute)
+end
+
+local function getNumericAttribute(attributeName)
+    local getAttribute = getPlayerAttribute(attributeName)
+    return type(getAttribute) == "number" and getAttribute or 0
+end
+
+local function formatCompactNumber(value)
+    local amount = tonumber(value) or 0
+    local numberSuffixes = { "", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc" }
+    local suffixIndex = 1
+
+    while math.abs(amount) >= 1000 and suffixIndex < #numberSuffixes do
+        amount = amount / 1000
+        suffixIndex = suffixIndex + 1
+    end
+
+    return suffixIndex == 1 and tostring(math.floor(amount))
+        or string.format("%.2f%s", amount, numberSuffixes[suffixIndex])
+end
+
+local numberMultipliers = {
+    k = 1000,
+    m = 1000000,
+    b = 1000000000,
+    t = 1000000000000,
+    qa = 1000000000000000,
+    qi = 1000000000000000000,
+    sx = 1e+21,
+    sp = 1e+24,
+    oc = 1e+27,
+}
+
+local function parseCompactNumber(text2)
+    local replaced = string.gsub(string.lower(tostring(text2)), "[%s,%$]", "")
+    local replaced2 = string.gsub(replaced, "/s$", "")
+    local numericText, numberSuffix = string.match(replaced2, "^([%d%.]+)(%a*)$")
+    local parsedNumber = tonumber(numericText)
+
+    if not parsedNumber or numberSuffix ~= "" and not numberMultipliers[numberSuffix] then
+        return nil
+    end
+
+    return parsedNumber * (numberMultipliers[numberSuffix] or 1)
+end
+
+local function describePlayerStats()
+    return string.format(
+        "money=%s income=%s zoom=%.2f points=%s gun=%s bia=%s farm=%s stage=%s tap=%s line=%s pets=%d",
+        formatCompactNumber(getNumericAttribute("Money")),
+        formatCompactNumber(getNumericAttribute("PetIncome")),
+        getNumericAttribute("ScopeZoom"),
+        formatCompactNumber(getNumericAttribute("ScopePoints")),
+        tostring(getPlayerAttribute("GunId")),
+        tostring(getPlayerAttribute("AfkTargetLevel")),
+        tostring(getPlayerAttribute("FarmLevel")),
+        tostring(getPlayerAttribute("ReachStage")),
+        tostring(getPlayerAttribute("AfkTraining")),
+        tostring(getPlayerAttribute("OnScopeLine")),
+        #State.pets
+    )
+end
+
+local function fireRemote(remoteName, ...)
+    local findFirstChild = remotes:FindFirstChild(remoteName)
+
+    if not findFirstChild then
+        appendLog("Remote not found: %s", remoteName)
+        return false
+    end
+
+    local ok4, result4 = pcall(findFirstChild.FireServer, findFirstChild, ...)
+
+    if not ok4 then
+        appendLog("%s error: %s", remoteName, tostring(result4))
+    end
+
+    return ok4
+end
+
+local function waitUntil(predicate, shotWait, pollInterval)
+    local now2 = os.clock()
+
+    while State.Running and os.clock() - now2 < shotWait do
+        local ok5, result5 = pcall(predicate)
+
+        if ok5 and result5 then
+            return true, os.clock() - now2
+        end
+
+        task.wait(pollInterval or 0.05)
+    end
+
+    return false
+end
+
+local function getCharacterParts()
+    local character = localPlayer.Character
+
+    local humanoid = character
+    humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    local humanoidRootPart = character
+    humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
+
+    if humanoid and humanoidRootPart and humanoid.Health > 0 then
+        return humanoidRootPart, humanoid, character
+    end
+end
+
+local function findTaggedPart(tagName)
+    for _, value3 in ipairs(collectionService:GetTagged(tagName)) do
+        if value3:IsA("BasePart") and value3:IsDescendantOf(workspace) then
+            return value3
+        end
+    end
+end
+
+local function teleportCharacter(position)
+    local humanoidRootPart2, _, character2 = getCharacterParts()
+
+    if not humanoidRootPart2 then
+        return false
+    end
+
+    character2:PivotTo(CFrame.new(position))
+    humanoidRootPart2.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
     return true
 end
-function _:Create(a0,a1,a2)
-    local fixed=false
-    if a0=="Frame" and type(a1)=="table" then
-        local name=a1.Name
-        local parentName=a2 and a2.Name
-        fixed=VLH_FIXED_PANELS[name]==true
-            or (name=="Main" and (parentName=="DropShadowHolder" or parentName=="VLHKeySystem"))
-            or (name=="Card" and parentName=="NotifSlot")
+
+local function getStandingPosition(part)
+    local humanoidRootPart3, humanoid2 = getCharacterParts()
+
+    if not humanoidRootPart3 then
+        return nil
     end
-    if fixed then
-        a0="ImageLabel"
-        a1.BackgroundColor3=Color3.fromRGB(5,5,5)
-        a1.Image=""
-        a1.ScaleType=Enum.ScaleType.Fit
-        a1.ImageColor3=Color3.fromRGB(190,190,190)
-        a1.ImageTransparency=VLHAppearance=="Anime" and 0.12 or 1
-    end
-    local a3=Instance.new(a0)
-    for x,l in pairs(a1) do a3[x]=l end
-    if a2 then a3.Parent=a2 end
-    if a0=="ScreenGui" and (a3.Name=="VLHMain" or a3.Name=="VLHNotify" or a3.Name=="VLHTopbar" or a3.Name=="VLHKeySystem") then
-        _:RegisterFontRoot(a3)
-    end
-    if fixed then
-        VLHAppearancePanels[a3]=true
-        pcall(function()
-            a3.Destroying:Connect(function()VLHAppearancePanels[a3]=nil end)
-        end)
-        task.defer(function()
-            if a3.Parent and type(_.SetImage)=="function" then
-                pcall(function() _:SetImage(a3,VLH_FIXED_BACKGROUND) end)
-            end
-        end)
-    end
-    return a3
-end;
-function _:EnabledAFK()i.Idled:Connect(function()e:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)task.wait(1)e:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)end)end;
-function _:AddGradient(a3, a4, a5)return _:Create("UIGradient", {
-    Color=a5 or _.GradientWhite, Rotation=a4 or 0
-}
 
-, a3)end;
-function _:Corner(a3, a6)return _:Create("UICorner", {
-    CornerRadius=UDim.new(0, a6 or 6)
-}
-
-, a3)end;
-function _:Round(a3)return _:Create("UICorner", {
-    CornerRadius=UDim.new(1, 0)
-}
-
-, a3)end;
-function _:Stroke(a3, a7, a8, a9)return _:Create("UIStroke", {
-    Color=a7 or Z.White, Transparency=a8 or 0.9, Thickness=a9 or 1, ApplyStrokeMode=Enum.ApplyStrokeMode.Border
-}
-
-, a3)end;
- 
-function _:Tween(a3, aa, a1, ab, ac)
-    local duration=math.min(tonumber(aa) or 0.08, 0.10)
-    local ad=c:Create(a3, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), a1)
-    ad:Play()
-    return ad
-end;
-function _:Label(a2, a1)local ae= {
-    Font=Enum.Font.GothamBold,
-    TextColor3=Z.Text,
-    TextSize=11,
-    TextXAlignment=Enum.TextXAlignment.Left,
-    BackgroundTransparency=1,
-    BorderSizePixel=0
-}
-
-for x,
-l in pairs(a1)do ae[x]=l end;
-return _:Create("TextLabel", ae, a2)end;
-function _:Card(a2, af, a0, ag)
-if a2 and a2:GetAttribute("VLHCompact") then
-    if af==42 then af=36 elseif af==54 then af=48 elseif af==46 then af=42 end
+    return part.Position
+        + Vector3.new(0, part.Size.Y / 2 + humanoid2.HipHeight + humanoidRootPart3.Size.Y / 2, 0)
 end
-local ah=_:Create(ag and"TextButton"or"Frame", {
-    BackgroundColor3=Color3.fromRGB(10, 10, 10), BackgroundTransparency=0,
-    BorderSizePixel=0, Size=UDim2.new(1, 0, 0, af), Name=a0
+
+local function leaveTraining()
+    if not getPlayerAttribute("AfkTraining") then
+        return true
+    end
+
+    fireRemote("AfkLeave")
+    local leftTraining = waitUntil(function()
+        return not getPlayerAttribute("AfkTraining")
+    end, 3)
+
+    if not leftTraining then
+        appendLog("AfkLeave: could not exit training")
+    end
+
+    return leftTraining
+end
+
+local function findPlayerGui(guiName)
+    local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+    return playerGui and playerGui:FindFirstChild(guiName)
+end
+
+-- 4. Game modules and input compatibility
+local Modules = {}
+
+local function loadGameModuleAsync(key6, findModule)
+    task.spawn(function()
+        local ok6, result6 = pcall(findModule)
+
+        if not ok6 or not result6 then
+            appendLog("Module %s: not found", key6)
+            return
+        end
+
+        local previousThreadIdentity
+
+        if Executor.getidentity then
+            pcall(function()
+                previousThreadIdentity = Executor.getidentity()
+            end)
+        end
+
+        if Executor.identity then
+            pcall(Executor.identity, 2)
+        end
+
+        Features.StartupCheckpoint("module require: " .. tostring(key6))
+        local ok7, loadedModule = pcall(require, result6)
+
+        if Executor.identity then
+            pcall(Executor.identity, previousThreadIdentity or 8)
+        end
+
+        if ok7 and type(loadedModule) == "table" then
+            Modules[key6] = loadedModule
+            Features.StartupCheckpoint("module ready: " .. tostring(key6))
+        else
+            appendLog("Module %s: require failed: %s", key6, tostring(loadedModule))
+        end
+    end)
+end
+
+-- Do not require large game modules while the user is waiting for the menu.
+function Features.StartGameModules()
+    loadGameModuleAsync("Eggs", function()
+        return replicatedStorage.Shared.Eggs
+    end)
+    loadGameModuleAsync("Herd", function()
+        return replicatedStorage.Shared.Herd
+    end)
+    loadGameModuleAsync("AnimalIndex", function()
+        return replicatedStorage.Shared.AnimalIndex
+    end)
+    loadGameModuleAsync("ShotCutscene", function()
+        return localPlayer.PlayerScripts.Client.ShotCutscene
+    end)
+    loadGameModuleAsync("Icons", function()
+        return localPlayer.PlayerScripts.Client.Icons
+    end)
+    loadGameModuleAsync("Scope", function()
+        return localPlayer.PlayerScripts.Client.Scope
+    end)
+
+    loadGameModuleAsync("FrostConfig", function()
+        return replicatedStorage.Shared.Events.FrostWeather.Config
+    end)
+    loadGameModuleAsync("FrostFlightPath", function()
+        return replicatedStorage.Shared.Events.FrostWeather.FlightPath
+    end)
+    loadGameModuleAsync("FrostScopeReach", function()
+        return replicatedStorage.Shared.ScopeReach
+    end)
+
+    waitUntil(function()
+        return Modules.Eggs and Modules.ShotCutscene and Modules.Scope and Modules.AnimalIndex
+    end, 4)
+end
+
+local function withMenuHidden(action)
+    local window = State.window
+    local visible = window and window.Visible
+
+    if visible then
+        window.Visible = false
+    end
+
+    local ok8 = pcall(action)
+
+    if visible and State.menuOpen then
+        window.Visible = true
+    end
+
+    return ok8
+end
+
+local function sendMouseClick(mouseX, mouseY)
+    return withMenuHidden(function()
+        local inputManager = virtualInputManager
+
+        if State.window then
+            task.wait()
+        end
+
+        inputManager:SendMouseButtonEvent(mouseX, mouseY, 0, true, game, 0)
+        task.wait(0.05)
+        inputManager:SendMouseButtonEvent(mouseX, mouseY, 0, false, game, 0)
+    end)
+end
+
+local buttonActivationMethods = {
+    {
+        "firesignal",
+        function(button)
+            if not Executor.firesignal then
+                return false
+            end
+
+            Executor.firesignal(button.Activated)
+            return true
+        end,
+    },
+    {
+        "getconnections",
+        function(button)
+            if not Executor.getconnections then
+                return false
+            end
+
+            local count = 0
+
+            for _, value4 in ipairs(Executor.getconnections(button.Activated)) do
+                if type(value4.Function) == "function" then
+                    task.spawn(value4.Function)
+                    count = count + 1
+                elseif value4.Fire then
+                    value4:Fire()
+                    count = count + 1
+                end
+            end
+
+            return count > 0
+        end,
+    },
+    {
+        "VirtualInput",
+        function(button, centerClick)
+            if centerClick and not (userInputService.TouchEnabled and button.Visible) then
+                local viewportSize = workspace.CurrentCamera.ViewportSize
+                return sendMouseClick(viewportSize.X / 2, viewportSize.Y / 2)
+            end
+
+            local getGuiInset = guiService:GetGuiInset()
+            local absolutePosition = button.AbsolutePosition
+            local absoluteSize = button.AbsoluteSize
+
+            return sendMouseClick(
+                absolutePosition.X + absoluteSize.X / 2 + getGuiInset.X,
+                absolutePosition.Y + absoluteSize.Y / 2 + getGuiInset.Y
+            )
+        end,
+    },
+    {
+        "mouse1click",
+        function(_, isWorldClick)
+            if not isWorldClick or not Executor.click then
+                return false
+            end
+
+            return withMenuHidden(function()
+                Executor.click()
+            end)
+        end,
+    },
 }
 
-, nil)if ag then ah.AutoButtonColor=false;
-ah.Text=""end;
-_:Corner(ah, 9)local ai=_:Stroke(ah, Color3.fromRGB(60, 60, 60), 0.45, 1)ah.Parent=a2;
-return ah,
-ai end;
-function _:Hover(ah, ai)ah.MouseEnter:Connect(function()_:Tween(ah, 0.15, {
-    BackgroundTransparency=0
+local function activateButton(button, preferredMethod, centerClick)
+    for j = 0, #buttonActivationMethods - 1 do
+        local methodIndex = (preferredMethod - 1 + j) % #buttonActivationMethods + 1
+        local ok9, result7 = pcall(buttonActivationMethods[methodIndex][2], button, centerClick)
+
+        if ok9 and result7 then
+            return methodIndex
+        end
+    end
+end
+
+local caughtHerdIds = {}
+local targetRetryAt = {}
+-- The user's toggle is authoritative. Failed shots must not change modes.
+local function getSilentSnipe()
+    return State.SilentSnipe and "near" or "scope"
+end
+
+local function isCutsceneQuiet()
+    return getPlayerAttribute("CutsceneQuiet") ~= nil
+end
+
+local function getScopeFacingZ(scopeZone)
+    local scopeFacing = scopeZone:GetAttribute("ScopeFacing")
+    return typeof(scopeFacing) == "Vector3" and scopeFacing.Z or scopeZone.CFrame.LookVector.Z
+end
+
+local function getReachableStage()
+    local scopeZone2 = findTaggedPart("ScopeZone")
+    local stages = workspace:FindFirstChild("Stages")
+
+    if not scopeZone2 or not stages then
+        return nil
+    end
+
+    local lowest = scopeZone2.Position.Z
+        + getScopeFacingZ(scopeZone2) * (math.max(getNumericAttribute("ScopeZoom") - 1, 0) * 20 + 100)
+
+    local reachableStages = {}
+    local highest = 0
+
+    for _, value5 in ipairs(stages:GetChildren()) do
+        local startZ = value5:GetAttribute("StartZ")
+        local endZ = value5:GetAttribute("EndZ")
+
+        if type(startZ) == "number" and type(endZ) == "number" and value5:GetAttribute("Fogged") ~= true then
+            reachableStages[#reachableStages + 1] = {
+                name = value5.Name,
+                i = tonumber(string.match(value5.Name, "^Stage(%d+)$")),
+                from = math.min(startZ, endZ),
+                to = math.max(startZ, endZ),
+            }
+
+            highest = math.max(highest, startZ, endZ)
+        end
+    end
+
+    if highest > 0 then
+        lowest = math.min(lowest, highest)
+    end
+
+    local furthestStage
+
+    for _, value6 in ipairs(reachableStages) do
+        if
+            lowest - TIMING.RangeMargin > value6.from + TIMING.LaneOffset
+            and (not furthestStage or value6.from > furthestStage.from)
+        then
+            furthestStage = value6
+        end
+    end
+
+    return lowest, furthestStage
+end
+
+local function getAnimalInfo(animalName)
+    local eggs = Modules.Eggs
+
+    if not eggs then
+        return 0, "?", 0
+    end
+
+    local ok10, tierOf = pcall(eggs.tierOf, animalName)
+
+    if not ok10 then
+        return 0, "?", 0
+    end
+
+    local ok11, petCash = pcall(eggs.petCash, animalName)
+    return eggs.TierRank and eggs.TierRank[tierOf] or 0, tostring(tierOf), ok11 and tonumber(petCash) or 0
+end
+
+-- 5. Rarity filters and sell protection
+Features.Tiers = {
+    "Common",
+    "Uncommon",
+    "Rare",
+    "Epic",
+    "Legendary",
+    "Mythic",
+    "Humanoid",
+    "Secret",
+    "Ancient",
+    "Divine",
+    "Ethereal",
+    "Cosmic",
+    "Eternal",
+    "Infinite",
+    "Mystery",
+    "Scaled",
+    "Event",
 }
+function Features.TierRank(tier)
+    for i, value in ipairs(Features.Tiers) do
+        if value == tier then
+            return i
+        end
+    end
+    return 0
+end
+-- Canonicalize dropdown/config input: known rarities only, stable order, no duplicates.
+-- VLHLIB's multi dropdown returns an array; boolean-keyed tables are accepted too.
+function Features.NormalizeESPRarities(selected)
+    if type(selected) ~= "table" then
+        return {}
+    end
+    local selectedSet = {}
+    for key, value in pairs(selected) do
+        if type(key) == "number" and type(value) == "string" then
+            selectedSet[value] = true
+        elseif type(key) == "string" and value == true then
+            selectedSet[key] = true
+        end
+    end
+    local result = {}
+    for _, rarity in ipairs(Features.Tiers) do
+        if selectedSet[rarity] then
+            result[#result + 1] = rarity
+        end
+    end
+    return result
+end
+function Features.ESPRarityAllowed(animalName)
+    local _, rarity = getAnimalInfo(animalName)
+    for _, selected in ipairs(State.ESPRarities) do
+        if selected == rarity then
+            return true
+        end
+    end
+    return false
+end
 
-)_:Tween(ai, 0.15, {
-    Transparency=0.25
-}
-
-)end)ah.MouseLeave:Connect(function()_:Tween(ah, 0.2, {
-    BackgroundTransparency=0
-}
-
-)_:Tween(ai, 0.2, {
-    Transparency=0.45
-}
-
-)end)end;
-function _:Highlight(aj)if not aj or not aj.Parent then return end;
-local ai=aj:FindFirstChildOfClass("UIStroke")local ak=false;
-if not ai then ai=_:Stroke(aj, Z.White, 0.92, 1)ak=true end;
-local al,
-am,
-an=ai.Transparency,
-ai.Color,
-ai.Thickness;
-ai.Color=Z.White;
-ai.Thickness=1.6;
-ai.Transparency=1;
-_:Tween(ai, 0.25, {
-    Transparency=0
-}
-
-)task.spawn(function()task.wait(0.9)if not ai.Parent then return end;
-local ao=_:Tween(ai, 0.6, {
-    Transparency=ak and 1 or al
-}
-
-)ao.Completed:Wait()if not ai.Parent then return end;
-if ak then ai:Destroy()else ai.Color=am;
-ai.Thickness=an end end)end;
-function _:GetGuiParent()if b:IsStudio()then return i.PlayerGui end;
-if gethui then local k,
-u=pcall(gethui)if k and u then return u end end;
-if cloneref then local k,
-u=pcall(function()return cloneref(game:GetService("CoreGui"))end)if k and u then return u end end;
-return game:GetService("CoreGui")end;
-function _:Decimals(ap)local aq=0;
-while aq<6 and math.abs(ap*10^aq-math.floor(ap*10^aq+0.5))>1e-7 do aq=aq+1 end;
-return aq end end;
-_:EnabledAFK()
- 
-local function ar(as, at, au) end;
-local aD= {}
-
-aD.Data= {
-    ["activity"]="M3 12.5h4l2.5-7l4.5 13l2.5-6H21",
-    ["adjustments"]="M5 6L10 6M14 6L19 6M14 6A2 2 0 1 1 10 6A2 2 0 1 1 14 6ZM5 12L6 12M10 12L19 12M10 12A2 2 0 1 1 6 12A2 2 0 1 1 10 12ZM5 18L14 18M18 18L19 18M18 18A2 2 0 1 1 14 18A2 2 0 1 1 18 18Z",
-    ["airplane-mode"]="M20.5 5L3.5 11.7l6 2.8l2.8 6ZM9.5 14.5L20.5 5",
-    ["alert-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 7.8L12 12.5D12 16 0.6",
-    ["alert-octagon"]="M8.7 3.8h6.6l4.9 4.9v6.6l-4.9 4.9H8.7l-4.9-4.9V8.7ZM12 8.2L12 12.5D12 15.8 0.6",
-    ["alert-triangle"]="M10.6 4.8L3.7 17a1.6 1.6 0 0 0 1.4 2.4h13.8a1.6 1.6 0 0 0 1.4-2.4L13.4 4.8a1.6 1.6 0 0 0-2.8 0ZM12 9.8L12 13.8D12 16.6 0.6",
-    ["ambulance"]="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 14 6.5V16H3ZM14 9.5h3.5l3 3.5V16H14ZM9 17.5A2 2 0 1 1 5 17.5A2 2 0 1 1 9 17.5ZM18.5 17.5A2 2 0 1 1 14.5 17.5A2 2 0 1 1 18.5 17.5ZM8.5 7.5L8.5 12.5M6 10L11 10",
-    ["anchor"]="M14 5.5A2 2 0 1 1 10 5.5A2 2 0 1 1 14 5.5ZM12 7.5L12 20M8 11L16 11M4 14c0.5 3.5 3.5 6 8 6s7.5-2.5 8-6M4 14l1.8 1.2M20 14l-1.8 1.2",
-    ["api"]="M8.3 6A2.3 2.3 0 1 1 3.7 6A2.3 2.3 0 1 1 8.3 6ZM20.3 18A2.3 2.3 0 1 1 15.7 18A2.3 2.3 0 1 1 20.3 18ZM8.3 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.7M15.5 3.8L18 6l-2.5 2.2",
-    ["archive"]="M4.9 4.5H19.1A1.4 1.4 0 0 1 20.5 5.9V7.6A1.4 1.4 0 0 1 19.1 9H4.9A1.4 1.4 0 0 1 3.5 7.6V5.9A1.4 1.4 0 0 1 4.9 4.5ZM5 9v8.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M9.8 13L14.2 13",
-    ["armor"]="M7 4.5C8.5 6 15.5 6 17 4.5L19.5 7V12c0 4.5-3 7.5-7.5 9c-4.5-1.5-7.5-4.5-7.5-9V7ZM12 7.5L12 20.5M8 11.5c1.5 0.8 2.7 1.2 4 1.2s2.5-0.4 4-1.2",
-    ["arrow-down"]="M12 4.5L12 19.5M18 13.8L12 19.5L6 13.8",
-    ["arrow-down-left"]="M17.5 6.5L6.5 17.5M15.2 17.5H6.5V8.8",
-    ["arrow-left"]="M19.5 12L4.5 12M10.2 18L4.5 12L10.2 6",
-    ["arrow-right"]="M4.5 12L19.5 12M13.8 6L19.5 12L13.8 18",
-    ["arrow-up"]="M12 19.5L12 4.5M6 10.2L12 4.5L18 10.2",
-    ["arrow-up-right"]="M6.5 17.5L17.5 6.5M8.8 6.5h8.7v8.7",
-    ["at-sign"]="M15.6 12A3.6 3.6 0 1 1 8.4 12A3.6 3.6 0 1 1 15.6 12ZM15.6 8.5v5a2.5 2.5 0 0 0 5 0V12a8.6 8.6 0 1 0-3.4 6.8",
-    ["aura"]="M14.6 10A2.6 2.6 0 1 1 9.4 10A2.6 2.6 0 1 1 14.6 10ZM7.3 18c0.7-2.2 2.3-3.2 4.7-3.2s4 1 4.7 3.2M4 12.5a8.5 8.5 0 0 1 3-7M20 12.5a8.5 8.5 0 0 0-3-7M7.5 20a8.5 8.5 0 0 0 9 0",
-    ["auto-farm"]="M5 12a7 7 0 0 1 12-4.9M19 12a7 7 0 0 1-12 4.9M17.5 4v3.2h-3.2M6.5 20v-3.2h3.2M12 14.5L12 10M12 10c0-1.7-1.1-2.6-3-2.6c0 1.7 1.1 2.6 3 2.6ZM12 11.8c0-1.5 1-2.4 2.8-2.4c0 1.5-1 2.4-2.8 2.4Z",
-    ["avatar"]="M8 4H16A4 4 0 0 1 20 8V16A4 4 0 0 1 16 20H8A4 4 0 0 1 4 16V8A4 4 0 0 1 8 4ZM14.8 10.2A2.8 2.8 0 1 1 9.2 10.2A2.8 2.8 0 1 1 14.8 10.2ZM7 18c0.9-2.2 2.6-3.2 5-3.2s4.1 1 5 3.2",
-    ["back-to-top"]="M5 4.5L19 4.5M12 19.5L12 9.5M7 13.5L12 8.5l5 5",
-    ["backpack"]="M7 9a5 5 0 0 1 10 0v9.5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2ZM10 4.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v0.5M10.4 13H13.6A1.2 1.2 0 0 1 14.8 14.2V16.3A1.2 1.2 0 0 1 13.6 17.5H10.4A1.2 1.2 0 0 1 9.2 16.3V14.2A1.2 1.2 0 0 1 10.4 13ZM7 10.5L17 10.5",
-    ["badge-check"]="M12 3.5l2.2 1.7l2.7-0.2l1 2.6l2.3 1.5l-0.9 2.6l0.9 2.6l-2.3 1.5l-1 2.6l-2.7-0.2L12 20.5l-2.2-1.7l-2.7 0.2l-1-2.6l-2.3-1.5l0.9-2.6l-0.9-2.6L6.1 7.7l1-2.6l2.7 0.2ZM8.8 12.1l2.3 2.3l4.2-4.5",
-    ["badge-dollar"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM14.5 9.3c-0.3-1-1.3-1.5-2.5-1.5c-1.5 0-2.5 0.7-2.5 1.7c0 2.5 5 1 5 3.5c0 1-1 1.7-2.5 1.7s-2.3-0.6-2.6-1.5M12 6.5L12 7.8M12 16.2L12 17.5",
-    ["ban"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM6 6L18 18",
-    ["bank"]="M3.5 9L12 4l8.5 5ZM5.5 20L18.5 20M6.5 11.5L6.5 17M10.2 11.5L10.2 17M13.8 11.5L13.8 17M17.5 11.5L17.5 17",
-    ["banknote"]="M5.4 6H18.6A2.6 2.6 0 0 1 21.2 8.6V15.4A2.6 2.6 0 0 1 18.6 18H5.4A2.6 2.6 0 0 1 2.8 15.4V8.6A2.6 2.6 0 0 1 5.4 6ZM14.6 12A2.6 2.6 0 1 1 9.4 12A2.6 2.6 0 1 1 14.6 12ZM6 12L6 12.1M18 12L18 12.1",
-    ["bar-chart"]="M5.7 12H6.8A1.2 1.2 0 0 1 8 13.2V18.8A1.2 1.2 0 0 1 6.8 20H5.7A1.2 1.2 0 0 1 4.5 18.8V13.2A1.2 1.2 0 0 1 5.7 12ZM11.4 5H12.6A1.2 1.2 0 0 1 13.8 6.2V18.8A1.2 1.2 0 0 1 12.6 20H11.4A1.2 1.2 0 0 1 10.2 18.8V6.2A1.2 1.2 0 0 1 11.4 5ZM17.2 9H18.3A1.2 1.2 0 0 1 19.5 10.2V18.8A1.2 1.2 0 0 1 18.3 20H17.2A1.2 1.2 0 0 1 16 18.8V10.2A1.2 1.2 0 0 1 17.2 9Z",
-    ["battery"]="M5.4 7.5H16.6A2.4 2.4 0 0 1 19 9.9V14.1A2.4 2.4 0 0 1 16.6 16.5H5.4A2.4 2.4 0 0 1 3 14.1V9.9A2.4 2.4 0 0 1 5.4 7.5ZM21.5 10.8L21.5 13.2M6.5 11L6.5 13M9.8 11L9.8 13M13.1 11L13.1 13",
-    ["battery-charging"]="M7.5 7.5H5.4A2.4 2.4 0 0 0 3 9.9v4.2a2.4 2.4 0 0 0 2.4 2.4H7M15 7.5h1.6A2.4 2.4 0 0 1 19 9.9v4.2a2.4 2.4 0 0 1-2.4 2.4H14.5M21.5 10.8L21.5 13.2M11.8 6.8L9.2 12h5.6l-2.6 5.2",
-    ["bell"]="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5H4.5ZM10 20.5a2.2 2.2 0 0 0 4 0",
-    ["bell-off"]="M8.2 6A6 6 0 0 1 18 11v4M6 11v5.5L4.5 18H15M10 20.5a2.2 2.2 0 0 0 4 0M4 4L20 20",
-    ["bell-ring"]="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5H4.5ZM10 20.5a2.2 2.2 0 0 0 4 0M3.5 9.5A9 9 0 0 1 5.8 5M20.5 9.5A9 9 0 0 0 18.2 5",
-    ["bike"]="M9.5 16A3.5 3.5 0 1 1 2.5 16A3.5 3.5 0 1 1 9.5 16ZM21.5 16A3.5 3.5 0 1 1 14.5 16A3.5 3.5 0 1 1 21.5 16ZM6 16l3-7h5.5l3.5 7M9 9L12 16M14.5 9l-1-3H16M8 6.5L10.5 6.5",
-    ["binary"]="M8.5 4.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2ZM15 4.5v5M13.5 6l1.5-1.5M8 14.5v5M6.5 16L8 14.5M15.5 14.5a2 2 0 0 1 2 2v1a2 2 0 0 1-4 0v-1a2 2 0 0 1 2-2Z",
-    ["bird"]="M20.5 6.5c-1.5 0.2-2.5-0.1-3.4-1A3.5 3.5 0 0 0 11 7.5c0 1-0.2 2-0.8 2.8c-1.5 2-3.3 3.2-6.2 3.2c2 3 5 5 8.5 5c4.5 0 7.5-3.3 7.5-7.8ZD15.2 7.8 0.8M20.5 6.5L22 8",
-    ["blocks"]="M5.4 13.5H9.1A1.4 1.4 0 0 1 10.5 14.9V18.6A1.4 1.4 0 0 1 9.1 20H5.4A1.4 1.4 0 0 1 4 18.6V14.9A1.4 1.4 0 0 1 5.4 13.5ZM14.9 13.5H18.6A1.4 1.4 0 0 1 20 14.9V18.6A1.4 1.4 0 0 1 18.6 20H14.9A1.4 1.4 0 0 1 13.5 18.6V14.9A1.4 1.4 0 0 1 14.9 13.5ZM5.4 4H9.1A1.4 1.4 0 0 1 10.5 5.4V9.1A1.4 1.4 0 0 1 9.1 10.5H5.4A1.4 1.4 0 0 1 4 9.1V5.4A1.4 1.4 0 0 1 5.4 4ZM16.8 3.5l3.2 3.2l-3.2 3.2l-3.2-3.2Z",
-    ["bluetooth"]="M7 7.5l10 9l-5 4.3V3.2l5 4.3l-10 9",
-    ["bomb"]="M17 13.5A6.5 6.5 0 1 1 4 13.5A6.5 6.5 0 1 1 17 13.5ZM15.2 8.8L17 7M17 7l0.8-1.8M17 7l2 0.3M17 7l1.2-1.5M7 12.5L8.2 11",
-    ["book"]="M4.5 5.5a1.5 1.5 0 0 1 1.5-1.5H18a1.5 1.5 0 0 1 1.5 1.5v12.5H6.5a2 2 0 0 0-2 2ZM4.5 20a2 2 0 0 1 2-2h13V20ZM9 8.5L15 8.5",
-    ["book-open"]="M12 6.5c-1.5-1.6-4-2.3-7.5-2.3V17c3.5 0 6 0.7 7.5 2.3c1.5-1.6 4-2.3 7.5-2.3V4.2c-3.5 0-6 0.7-7.5 2.3ZM12 6.5L12 19.3",
-    ["bookmark"]="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-4.3L5.5 20V5.5a1 1 0 0 1 1-1Z",
-    ["bookmark-check"]="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-4.3L5.5 20V5.5a1 1 0 0 1 1-1ZM9.5 10l1.8 1.8l3.2-3.4",
-    ["boots"]="M7.5 3.5h6V10l4.5 2.2a2.8 2.8 0 0 1 1.5 2.5V17a1.5 1.5 0 0 1-1.5 1.5H7.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5ZM6 15.5L19.5 15.5",
-    ["bow"]="M6 4c10 0.5 14.5 6 14 16M6 4L20 20M11 13L20 4M16 4h4v4",
-    ["box"]="M12 3.5L19.8 7.8v8.4L12 20.5L4.2 16.2V7.8ZM4.5 8L12 12.2L19.5 8M12 12.2L12 20.3",
-    ["braces"]="M9 4.5C7 4.5 6.5 5.5 6.5 7v2.5c0 1.2-0.8 2-2 2.5c1.2 0.5 2 1.3 2 2.5V17c0 1.5 0.5 2.5 2.5 2.5M15 4.5c2 0 2.5 1 2.5 2.5v2.5c0 1.2 0.8 2 2 2.5c-1.2 0.5-2 1.3-2 2.5V17c0 1.5-0.5 2.5-2.5 2.5",
-    ["bracket-square"]="M9 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H9M15 4.5h2.5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H15",
-    ["bug"]="M8.5 9a3.5 3.5 0 0 1 7 0v1H8.5ZM8.5 10h7v5.5a3.5 3.5 0 0 1-7 0ZM12 10L12 19M3.5 11.5L6.5 13M20.5 11.5L17.5 13M3.5 18.5L6.5 16.5M20.5 18.5L17.5 16.5M4.5 7.5L8 9.2M19.5 7.5L16 9.2M9.2 5.5L8 3.8M14.8 5.5L16 3.8",
-    ["bus"]="M7.5 3.5H16.5A3 3 0 0 1 19.5 6.5V15A3 3 0 0 1 16.5 18H7.5A3 3 0 0 1 4.5 15V6.5A3 3 0 0 1 7.5 3.5ZM4.5 11L19.5 11M9.5 3.5L9.5 11D8 14.5 0.9D16 14.5 0.9M7 18L7 20.5M17 18L17 20.5",
-    ["cactus"]="M9.5 20.5V6.5a2.5 2.5 0 0 1 5 0v14ZM9.5 14H7.5A2 2 0 0 1 5.5 12V9.5M14.5 12h2a2 2 0 0 0 2-2V8M7 20.5L17 20.5",
-    ["calculator"]="M7.8 3.5H16.2A2.8 2.8 0 0 1 19 6.3V17.7A2.8 2.8 0 0 1 16.2 20.5H7.8A2.8 2.8 0 0 1 5 17.7V6.3A2.8 2.8 0 0 1 7.8 3.5ZM8.8 6.5H15.2A0.8 0.8 0 0 1 16 7.3V9.2A0.8 0.8 0 0 1 15.2 10H8.8A0.8 0.8 0 0 1 8 9.2V7.3A0.8 0.8 0 0 1 8.8 6.5ZD8.5 14 0.9D12 14 0.9D15.5 14 0.9D8.5 17.5 0.9D12 17.5 0.9D15.5 17.5 0.9",
-    ["calendar"]="M6.4 5.5H17.6A2.6 2.6 0 0 1 20.2 8.1V17.4A2.6 2.6 0 0 1 17.6 20H6.4A2.6 2.6 0 0 1 3.8 17.4V8.1A2.6 2.6 0 0 1 6.4 5.5ZM3.8 10L20.2 10M8 3.5L8 7M16 3.5L16 7",
-    ["camera"]="M4.5 8h2.6l1.2-2.2a1 1 0 0 1 0.9-0.5h5.6a1 1 0 0 1 0.9 0.5L16.9 8h2.6a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM15.4 13.3A3.4 3.4 0 1 1 8.6 13.3A3.4 3.4 0 1 1 15.4 13.3Z",
-    ["camera-lock"]="M4 8.5h2.7l1.2-2h5.2l1.2 2H17M4 8.5v9a1.5 1.5 0 0 0 1.5 1.5H11.5M12.8 13.5A2.8 2.8 0 1 1 7.2 13.5A2.8 2.8 0 1 1 12.8 13.5ZM15.8 14.8H19.2A1.3 1.3 0 0 1 20.5 16.1V18.5A1.3 1.3 0 0 1 19.2 19.8H15.8A1.3 1.3 0 0 1 14.5 18.5V16.1A1.3 1.3 0 0 1 15.8 14.8ZM16 14.8v-1a1.5 1.5 0 0 1 3 0v1",
-    ["car"]="M5 16.5v-3.2a2 2 0 0 1 0.3-1l1.8-3.8a2 2 0 0 1 1.8-1.2h6.2a2 2 0 0 1 1.8 1.2l1.8 3.8a2 2 0 0 1 0.3 1v3.2a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1ZM5.2 12.5L18.8 12.5D8.5 15 0.9D15.5 15 0.9M7.5 17.5L7.5 19.5M16.5 17.5L16.5 19.5",
-    ["cards"]="M8.2 3.5H15.8A2.2 2.2 0 0 1 18 5.7V18.3A2.2 2.2 0 0 1 15.8 20.5H8.2A2.2 2.2 0 0 1 6 18.3V5.7A2.2 2.2 0 0 1 8.2 3.5ZM12 8.8l2.5 3.2l-2.5 3.2l-2.5-3.2Z",
-    ["cargo-ship"]="M3 15.5h18l-2.2 3.3a2 2 0 0 1-1.7 0.9H6.9a2 2 0 0 1-1.7-0.9ZM5.7 10.5H7.9A0.7 0.7 0 0 1 8.6 11.2V13.5A0.7 0.7 0 0 1 7.9 14.2H5.7A0.7 0.7 0 0 1 5 13.5V11.2A0.7 0.7 0 0 1 5.7 10.5ZM10.4 10.5H12.6A0.7 0.7 0 0 1 13.3 11.2V13.5A0.7 0.7 0 0 1 12.6 14.2H10.4A0.7 0.7 0 0 1 9.7 13.5V11.2A0.7 0.7 0 0 1 10.4 10.5ZM15.1 10.5H18.3A0.7 0.7 0 0 1 19 11.2V13.5A0.7 0.7 0 0 1 18.3 14.2H15.1A0.7 0.7 0 0 1 14.4 13.5V11.2A0.7 0.7 0 0 1 15.1 10.5ZM8.7 6.5H12.3A0.7 0.7 0 0 1 13 7.2V9A0.7 0.7 0 0 1 12.3 9.7H8.7A0.7 0.7 0 0 1 8 9V7.2A0.7 0.7 0 0 1 8.7 6.5ZM17 6.5L17 10.5",
-    ["cast"]="M4 17.5a2.5 2.5 0 0 1 2.5 2.5M4 13.5A6.5 6.5 0 0 1 10.5 20M4 9.5A10.5 10.5 0 0 1 14.5 20M4 6.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-1",
-    ["castle"]="M4.5 20.5V6h3v2h2V6h5v2h2V6h3v14.5ZM10 20.5v-4a2 2 0 0 1 4 0v4",
-    ["chat-dots"]="M4.5 19.5l1.1-3.7A8 8 0 1 1 9 18.9ZD8.5 12 1D12 12 1D15.5 12 1",
-    ["check"]="M4.8 12.6L9.6 17.4L19.2 7",
-    ["check-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8.3 12.3l2.6 2.6l4.8-5.3",
-    ["checkpoint"]="M8 3.5L8 16.5M8 4.5h9l-2 3.3l2 3.3H8M4 19a8 2.2 0 1 0 16 0a8 2.2 0 1 0-16 0Z",
-    ["chess-pawn"]="M15 7A3 3 0 1 1 9 7A3 3 0 1 1 15 7ZM9.8 10.5c0.3 2-0.3 4-2 5.5h8.4c-1.7-1.5-2.3-3.5-2-5.5M6.5 20L17.5 20M7.5 17.5L16.5 17.5",
-    ["chevron-down"]="M18 9.5L12 15.5L6 9.5",
-    ["chevron-left"]="M14.5 18L8.5 12L14.5 6",
-    ["chevron-right"]="M9.5 6L15.5 12L9.5 18",
-    ["chevron-up"]="M6 14.5L12 8.5L18 14.5",
-    ["chevrons-left"]="M18 7.5L13.5 12L18 16.5M11 7.5L6.5 12L11 16.5",
-    ["chevrons-right"]="M6 7.5L10.5 12L6 16.5M13 7.5l4.5 4.5l-4.5 4.5",
-    ["chevrons-up-down"]="M7.5 9.5L12 5l4.5 4.5M7.5 14.5L12 19l4.5-4.5",
-    ["circle-dot"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM14.8 12A2.8 2.8 0 1 1 9.2 12A2.8 2.8 0 1 1 14.8 12Z",
-    ["clipboard"]="M9 5H7.5a2 2 0 0 0-2 2v11.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H15M10.4 3.5H13.6A1.4 1.4 0 0 1 15 4.9V5.6A1.4 1.4 0 0 1 13.6 7H10.4A1.4 1.4 0 0 1 9 5.6V4.9A1.4 1.4 0 0 1 10.4 3.5Z",
-    ["clipboard-check"]="M9 5H7.5a2 2 0 0 0-2 2v11.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H15M10.4 3.5H13.6A1.4 1.4 0 0 1 15 4.9V5.6A1.4 1.4 0 0 1 13.6 7H10.4A1.4 1.4 0 0 1 9 5.6V4.9A1.4 1.4 0 0 1 10.4 3.5ZM9.2 13.5l2 2l3.6-3.8",
-    ["clipboard-paste"]="M9 5H7.5a2 2 0 0 0-2 2v11.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H15M10.4 3.5H13.6A1.4 1.4 0 0 1 15 4.9V5.6A1.4 1.4 0 0 1 13.6 7H10.4A1.4 1.4 0 0 1 9 5.6V4.9A1.4 1.4 0 0 1 10.4 3.5ZM9 12L15 12M9 15.5L13 15.5",
-    ["clock"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 7.3V12l3.2 2",
-    ["clock-alert"]="M20.5 12A8.5 8.5 0 1 1 12 3.5M12 7.5V12l3 2M19 3.5L19 7D19 9.5 0.5",
-    ["cloud"]="M7 18.5a4.2 4.2 0 0 1-0.6-8.3A6 6 0 0 1 17.8 9.3A4.6 4.6 0 0 1 17.3 18.5Z",
-    ["cloud-download"]="M8 17.5a4 4 0 0 1-1.5-7.7A6 6 0 0 1 18 9.5a4.2 4.2 0 0 1 1 8M12 11L12 19.5M8.8 16.7L12 19.9l3.2-3.2",
-    ["cloud-file"]="M7 18.5a4 4 0 0 1-0.5-8A5.5 5.5 0 0 1 17 9.5a4.5 4.5 0 0 1 0.5 9ZM9.5 15.5L14.5 15.5",
-    ["cloud-lightning"]="M16.5 15.5a4.6 4.6 0 0 0 0.8-9.2A6 6 0 0 0 5.8 8.2A4.2 4.2 0 0 0 7.5 15.5M12.5 11L9.8 16h4l-2.3 4.5",
-    ["cloud-rain"]="M7 15.5a4.2 4.2 0 0 1-0.6-8.3A6 6 0 0 1 17.8 6.3A4.6 4.6 0 0 1 17.3 15.5ZM8.5 18L7.5 20.5M12.5 18L11.5 20.5M16.5 18L15.5 20.5",
-    ["cloud-snow"]="M7 15.5a4.2 4.2 0 0 1-0.6-8.3A6 6 0 0 1 17.8 6.3A4.6 4.6 0 0 1 17.3 15.5ZD8 19 1D12 20.5 1D16 19 1",
-    ["cloud-upload"]="M8 17.5a4 4 0 0 1-1.5-7.7A6 6 0 0 1 18 9.5a4.2 4.2 0 0 1 1 8M12 20L12 12M8.8 14.8L12 11.6l3.2 3.2",
-    ["code"]="M8 7L3.5 12L8 17M16 7l4.5 5l-4.5 5M13.5 5.5L10.5 18.5",
-    ["coin-xp"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8 9.5L11 14.5M11 9.5L8 14.5M13.5 14.5V9.5h2a1.5 1.5 0 0 1 0 3h-2",
-    ["coins"]="M20.5 9A5.5 5.5 0 1 1 9.5 9A5.5 5.5 0 1 1 20.5 9ZM14.5 15A5.5 5.5 0 1 1 3.5 15A5.5 5.5 0 1 1 14.5 15ZM9 12.5v5M7.5 14l1.5-1.5",
-    ["command"]="M9 9V6.5A2.5 2.5 0 1 0 6.5 9ZM9 9h6M15 9V6.5A2.5 2.5 0 1 1 17.5 9ZM9 15H6.5A2.5 2.5 0 1 0 9 17.5ZM15 15h2.5a2.5 2.5 0 1 1-2.5 2.5ZM9 9v6M15 9v6",
-    ["compass"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM15.7 8.3L13.6 13.6L8.3 15.7L10.4 10.4Z",
-    ["console"]="M6.1 4.5H17.9A2.6 2.6 0 0 1 20.5 7.1V16.9A2.6 2.6 0 0 1 17.9 19.5H6.1A2.6 2.6 0 0 1 3.5 16.9V7.1A2.6 2.6 0 0 1 6.1 4.5ZM3.5 9L20.5 9D6.5 6.8 0.7D9 6.8 0.7M7.5 12.5L10 14.5L7.5 16.5M12 16.5L16 16.5",
-    ["container"]="M5 6.5H19A1.5 1.5 0 0 1 20.5 8V16A1.5 1.5 0 0 1 19 17.5H5A1.5 1.5 0 0 1 3.5 16V8A1.5 1.5 0 0 1 5 6.5ZM8 6.5L8 17.5M12 6.5L12 17.5M16 6.5L16 17.5",
-    ["contrast"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 3.4a8.6 8.6 0 0 1 0 17.2Z",
-    ["copy"]="M10.9 8.5H17.1A2.4 2.4 0 0 1 19.5 10.9V17.1A2.4 2.4 0 0 1 17.1 19.5H10.9A2.4 2.4 0 0 1 8.5 17.1V10.9A2.4 2.4 0 0 1 10.9 8.5ZM15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2",
-    ["corner-down-right"]="M5 4.5v6a3.5 3.5 0 0 0 3.5 3.5H19M14.5 9.5L19 14l-4.5 4.5",
-    ["cpu"]="M8.7 6.5H15.3A2.2 2.2 0 0 1 17.5 8.7V15.3A2.2 2.2 0 0 1 15.3 17.5H8.7A2.2 2.2 0 0 1 6.5 15.3V8.7A2.2 2.2 0 0 1 8.7 6.5ZM10.5 9.5H13.5A1 1 0 0 1 14.5 10.5V13.5A1 1 0 0 1 13.5 14.5H10.5A1 1 0 0 1 9.5 13.5V10.5A1 1 0 0 1 10.5 9.5ZM9.5 3.5L9.5 6.5M14.5 3.5L14.5 6.5M9.5 17.5L9.5 20.5M14.5 17.5L14.5 20.5M3.5 9.5L6.5 9.5M3.5 14.5L6.5 14.5M17.5 9.5L20.5 9.5M17.5 14.5L20.5 14.5",
-    ["credit-card"]="M5.8 5.5H18.2A2.8 2.8 0 0 1 21 8.3V15.7A2.8 2.8 0 0 1 18.2 18.5H5.8A2.8 2.8 0 0 1 3 15.7V8.3A2.8 2.8 0 0 1 5.8 5.5ZM3 10L21 10M6.8 14.5L10 14.5",
-    ["crosshair"]="M18.5 12A6.5 6.5 0 1 1 5.5 12A6.5 6.5 0 1 1 18.5 12ZM12 3L12 8M12 16L12 21M3 12L8 12M16 12L21 12",
-    ["crown"]="M3.8 8.5L7.5 12L12 5.5L16.5 12l3.7-3.5l-1.5 10H5.3ZM5.5 21L18.5 21",
-    ["currency-robux"]="M12 3.5L19.5 8v8L12 20.5L4.5 16V8ZM9.5 15.5v-7h3a1.8 1.8 0 0 1 0 3.6h-3M12.5 12.1l2.2 3.4",
-    ["dash"]="M3.5 8L9.5 8M2.5 12L8 12M3.5 16L9.5 16M12.5 6.5L18 12l-5.5 5.5",
-    ["database"]="M4.5 6.5c0-1.7 3.4-3 7.5-3s7.5 1.3 7.5 3s-3.4 3-7.5 3s-7.5-1.3-7.5-3ZM4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12",
-    ["database-export"]="M5 6.5c0-1.4 3.1-2.5 7-2.5s7 1.1 7 2.5S15.9 9 12 9S5 7.9 5 6.5ZM5 6.5v5c0 1.4 3.1 2.5 7 2.5M19 6.5v3M5 11.5v5c0 1.4 3.1 2.5 7 2.5M15.5 17.5h5M18.5 15l2.5 2.5l-2.5 2.5",
-    ["dice"]="M7.8 4H16.2A3.8 3.8 0 0 1 20 7.8V16.2A3.8 3.8 0 0 1 16.2 20H7.8A3.8 3.8 0 0 1 4 16.2V7.8A3.8 3.8 0 0 1 7.8 4ZD8.8 8.8 1D15.2 8.8 1D12 12 1D8.8 15.2 1D15.2 15.2 1",
-    ["disc"]="M20.5 12A8.5 8.5 0 1 1 3.5 12A8.5 8.5 0 1 1 20.5 12ZM14.5 12A2.5 2.5 0 1 1 9.5 12A2.5 2.5 0 1 1 14.5 12ZM6.5 9.5A6 6 0 0 1 9.5 6.5",
-    ["dollar-sign"]="M12 3.5L12 20.5M16.5 8.2c-0.4-1.4-2-2.2-4.5-2.2c-2.7 0-4.3 1.1-4.3 2.8c0 4.2 9.2 1.8 9.2 6.2c0 1.8-1.7 3-4.6 3c-2.7 0-4.4-1-4.8-2.6",
-    ["double-jump"]="M6.5 12.5L12 7l5.5 5.5M6.5 18L12 12.5L17.5 18",
-    ["download"]="M12 4L12 15M7.5 10.5L12 15l4.5-4.5M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2",
-    ["dpad"]="M9.5 3.5h5v6h6v5h-6v6h-5v-6h-6v-5h6Z",
-    ["droplet"]="M12 3.8c3.3 3.7 6 6.7 6 10a6 6 0 0 1-12 0c0-3.3 2.7-6.3 6-10ZM9.2 14.5a2.8 2.8 0 0 0 2.3 2.3",
-    ["earth"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8.5 4.5c0.5 1.5 1.8 2.2 2.5 3s0 2.2-1.2 2.5c-1.5 0.4-3 1.5-4 3M14.5 19.5c0-1.8 1-3 2.2-3.8c1.1-0.8 1.8-2 1.5-3.7",
-    ["emote"]="M18.5 12A7.5 7.5 0 1 1 3.5 12A7.5 7.5 0 1 1 18.5 12ZM7.8 13.5a3.5 3.5 0 0 0 6.4 0D8.8 10 0.9D13.2 10 0.9M19.5 3v4M17.5 5h4",
-    ["equalizer"]="M5.5 14L5.5 18M9.5 8L9.5 18M13.5 5L13.5 18M17.5 10L17.5 18",
-    ["erase"]="M9.5 19.5H20M4.6 14.6L13.7 5.5a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8l-8 8H8.4a2 2 0 0 1-1.4-0.6l-2.4-2.4a2 2 0 0 1 0-2.8ZM9.6 9.6L15.4 15.4",
-    ["esp"]="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5M14.3 9.5A2.3 2.3 0 1 1 9.7 9.5A2.3 2.3 0 1 1 14.3 9.5ZM7.8 17c0.7-2 2.2-3 4.2-3s3.5 1 4.2 3",
-    ["execute"]="M7 7L3.5 12L7 17M17 7l3.5 5l-3.5 5M10.8 8.8v6.4l4.8-3.2Z",
-    ["expand"]="M4.5 9.5V6a1.5 1.5 0 0 1 1.5-1.5h3.5M14.5 4.5H18a1.5 1.5 0 0 1 1.5 1.5v3.5M19.5 14.5V18a1.5 1.5 0 0 1-1.5 1.5h-3.5M9.5 19.5H6A1.5 1.5 0 0 1 4.5 18v-3.5",
-    ["external-link"]="M13.5 4.5h6v6M19.5 4.5L11 13M17.5 14v3.5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2H10",
-    ["eye"]="M2.8 12S6.2 5.5 12 5.5S21.2 12 21.2 12S17.8 18.5 12 18.5S2.8 12 2.8 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
-    ["eye-lock"]="M20.5 11.5S17.5 5.5 12 5.5S3.5 11.5 3.5 11.5S6.5 17.5 12 17.5M14.8 11.5A2.8 2.8 0 1 1 9.2 11.5A2.8 2.8 0 1 1 14.8 11.5ZM15.8 16H19.7A1.3 1.3 0 0 1 21 17.3V19.7A1.3 1.3 0 0 1 19.7 21H15.8A1.3 1.3 0 0 1 14.5 19.7V17.3A1.3 1.3 0 0 1 15.8 16ZM16 16v-1a1.8 1.8 0 0 1 3.5 0v1",
-    ["eye-off"]="M9.8 5.8A9 9 0 0 1 12 5.5C17.8 5.5 21.2 12 21.2 12a16 16 0 0 1-2.4 3.2M6.2 7.2A16 16 0 0 0 2.8 12S6.2 18.5 12 18.5a8.6 8.6 0 0 0 3.6-0.8M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4L20 20",
-    ["fast-forward"]="M3.5 7v10a0.8 0.8 0 0 0 1.2 0.7l6.6-5a0.8 0.8 0 0 0 0-1.4l-6.6-5A0.8 0.8 0 0 0 3.5 7ZM12.5 7v10a0.8 0.8 0 0 0 1.2 0.7l6.6-5a0.8 0.8 0 0 0 0-1.4l-6.6-5a0.8 0.8 0 0 0-1.2 0.7Z",
-    ["file"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5",
-    ["file-archive"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M12 9.5L12 10.6M12 12.2L12 13.3M11.4 14.6H12.6A1 1 0 0 1 13.6 15.6V17A1 1 0 0 1 12.6 18H11.4A1 1 0 0 1 10.4 17V15.6A1 1 0 0 1 11.4 14.6Z",
-    ["file-audio"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M10.5 17V12.5l4-1V16M10.6 17A1.1 1.1 0 1 1 8.4 17A1.1 1.1 0 1 1 10.6 17ZM14.6 16A1.1 1.1 0 1 1 12.4 16A1.1 1.1 0 1 1 14.6 16Z",
-    ["file-check"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M9.5 14.5l1.8 1.8l3.4-3.6",
-    ["file-code"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M10.5 12.3L8.8 14l1.7 1.7M13.5 12.3l1.7 1.7l-1.7 1.7",
-    ["file-image"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M11.1 12.5A1.1 1.1 0 1 1 8.9 12.5A1.1 1.1 0 1 1 11.1 12.5ZM7.5 18.5l3.3-3.3l2 2l1.7-1.7l2.5 3",
-    ["file-json"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M10.5 12.2c-1 0-1.2 0.5-1.2 1.2v0.6c0 0.5-0.4 0.8-0.8 0.8c0.4 0 0.8 0.3 0.8 0.8v0.6c0 0.7 0.2 1.2 1.2 1.2M13.5 12.2c1 0 1.2 0.5 1.2 1.2v0.6c0 0.5 0.4 0.8 0.8 0.8c-0.4 0-0.8 0.3-0.8 0.8v0.6c0 0.7-0.2 1.2-1.2 1.2",
-    ["file-lock"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M10.2 14.2H13.8A1.2 1.2 0 0 1 15 15.4V17.3A1.2 1.2 0 0 1 13.8 18.5H10.2A1.2 1.2 0 0 1 9 17.3V15.4A1.2 1.2 0 0 1 10.2 14.2ZM10.2 14.2v-1.2a1.8 1.8 0 0 1 3.6 0v1.2",
-    ["file-minus"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M9.5 14.5L14.5 14.5",
-    ["file-plus"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M12 12L12 17M9.5 14.5L14.5 14.5",
-    ["file-search"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M13.7 14.5A2.2 2.2 0 1 1 9.3 14.5A2.2 2.2 0 1 1 13.7 14.5ZM13.2 16.2L15.2 18.2",
-    ["file-spreadsheet"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M9 12L15 12M9 15L15 15M9 18L15 18M11.5 12L11.5 18.5",
-    ["file-text"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M9 12.5L15 12.5M9 16L13 16",
-    ["file-video"]="M14 3.5H8A2.5 2.5 0 0 0 5.5 6v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8ZM14 3.5V7a1 1 0 0 0 1 1h3.5M9 12.2h4.2a0.8 0.8 0 0 1 0.8 0.8v3.2a0.8 0.8 0 0 1-0.8 0.8H9a0.8 0.8 0 0 1-0.8-0.8V13a0.8 0.8 0 0 1 0.8-0.8ZM14 14l2.2-1.3v3.6L14 15Z",
-    ["film"]="M6.6 4H17.4A2.6 2.6 0 0 1 20 6.6V17.4A2.6 2.6 0 0 1 17.4 20H6.6A2.6 2.6 0 0 1 4 17.4V6.6A2.6 2.6 0 0 1 6.6 4ZM8.5 4L8.5 20M15.5 4L15.5 20M4 9L8.5 9M4 15L8.5 15M15.5 9L20 9M15.5 15L20 15",
-    ["filter"]="M4 5.5h16l-6.2 7.4V18l-3.6 1.8v-6.9Z",
-    ["fingerprint"]="M6 9a6.5 6.5 0 0 1 12 0M5.5 13c0-1.5 0.2-2.5 0.5-3.5M8.5 18.5c0.8-1.5 1.2-3.2 1.2-5.5a2.3 2.3 0 0 1 4.6 0c0 2 0.3 4 1.5 6M12 14c0 2-0.4 4-1.5 5.8M18.5 13.5c0 2 0.3 3.5 1 5M18.2 10.5c0.2 1 0.3 2 0.3 3",
-    ["firewall"]="M5.5 5H18.5A2 2 0 0 1 20.5 7V17A2 2 0 0 1 18.5 19H5.5A2 2 0 0 1 3.5 17V7A2 2 0 0 1 5.5 5ZM3.5 9.7L20.5 9.7M3.5 14.3L20.5 14.3M9.5 5L9.5 9.7M15 9.7L15 14.3M9.5 14.3L9.5 19",
-    ["fish"]="M3.5 12c2.5-3.8 6-5.5 9-5.5s5 2 6 5.5c-1 3.5-3 5.5-6 5.5s-6.5-1.7-9-5.5ZM18.5 12l2.5-3v6ZD8.2 11 0.8",
-    ["flag"]="M5.5 20.5L5.5 4M5.5 5c3.5-2 6.5 2 10 0c1.4-0.8 2.5-0.8 3 0v8c-0.5-0.8-1.6-0.8-3 0c-3.5 2-6.5-2-10 0",
-    ["flame"]="M12 20.5a6 6 0 0 1-6-6c0-3.5 2.5-5 3.5-8.5c1.5 1 2.2 2.3 2.3 3.8c1.1-0.8 1.7-2 1.8-3.8C16.5 8 18 10.8 18 14.5a6 6 0 0 1-6 6ZM12 20.5a2.5 2.5 0 0 1-2.5-2.5c0-1.8 1.5-2.5 2.5-4c1 1.5 2.5 2.2 2.5 4A2.5 2.5 0 0 1 12 20.5Z",
-    ["flask"]="M9.5 3.5h5M10.5 3.5v6L5.8 17.2A2.5 2.5 0 0 0 8 21h8a2.5 2.5 0 0 0 2.2-3.8L13.5 9.5v-6M8 15L16 15",
-    ["flower"]="M14.4 12A2.4 2.4 0 1 1 9.6 12A2.4 2.4 0 1 1 14.4 12ZM12 9.6C10.5 8 10.5 5 12 3.5c1.5 1.5 1.5 4.5 0 6.1ZM14.4 12c1.6-1.5 4.6-1.5 6.1 0c-1.5 1.5-4.5 1.5-6.1 0ZM12 14.4c1.5 1.6 1.5 4.6 0 6.1c-1.5-1.5-1.5-4.5 0-6.1ZM9.6 12c-1.6 1.5-4.6 1.5-6.1 0c1.5-1.5 4.5-1.5 6.1 0Z",
-    ["fly"]="M3.5 16c1.8-4.5 5.5-7.3 10-7.5l5-2.5c0.3 3.5-1 6-3.5 7.5c-2.5 1.5-6.5 3.3-11.5 2.5ZM8.5 14.5c2-0.2 4-1.2 6-3",
-    ["folder"]="M4 7.5A2.5 2.5 0 0 1 6.5 5h3.2a2 2 0 0 1 1.5 0.7l1 1.3H17.5A2.5 2.5 0 0 1 20 9.5v7A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z",
-    ["folder-lock"]="M13 19H6.5A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5h3.2a2 2 0 0 1 1.5 0.7l1 1.3H17.5A2.5 2.5 0 0 1 20 9.5V11M15.3 14H19.2A1.3 1.3 0 0 1 20.5 15.3V18.2A1.3 1.3 0 0 1 19.2 19.5H15.3A1.3 1.3 0 0 1 14 18.2V15.3A1.3 1.3 0 0 1 15.3 14ZM15.5 14v-1.3a1.8 1.8 0 0 1 3.5 0V14",
-    ["folder-open"]="M4 17.5V7a2 2 0 0 1 2-2h3.3a2 2 0 0 1 1.5 0.7l1 1.3H17a2 2 0 0 1 2 2v1.5M4 17.5l1.8-6a1.5 1.5 0 0 1 1.4-1H20a1 1 0 0 1 1 1.3l-1.7 5.6a2 2 0 0 1-1.9 1.4H6a2 2 0 0 1-2-1.3Z",
-    ["folder-plus"]="M4 7.5A2.5 2.5 0 0 1 6.5 5h3.2a2 2 0 0 1 1.5 0.7l1 1.3H17.5A2.5 2.5 0 0 1 20 9.5v7A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5ZM12 10.5L12 15.5M9.5 13L14.5 13",
-    ["folder-tree"]="M4.9 4.5H8.1A1.4 1.4 0 0 1 9.5 5.9V7.6A1.4 1.4 0 0 1 8.1 9H4.9A1.4 1.4 0 0 1 3.5 7.6V5.9A1.4 1.4 0 0 1 4.9 4.5ZM14.9 10H19.1A1.4 1.4 0 0 1 20.5 11.4V13.1A1.4 1.4 0 0 1 19.1 14.5H14.9A1.4 1.4 0 0 1 13.5 13.1V11.4A1.4 1.4 0 0 1 14.9 10ZM14.9 16.5H19.1A1.4 1.4 0 0 1 20.5 17.9V19.1A1.4 1.4 0 0 1 19.1 20.5H14.9A1.4 1.4 0 0 1 13.5 19.1V17.9A1.4 1.4 0 0 1 14.9 16.5ZM6.5 9v9.5a1 1 0 0 0 1 1H13.5M6.5 12h7",
-    ["forklift"]="M3.5 16.5V10a1.5 1.5 0 0 1 1.5-1.5h4.5v8ZM9.5 12.5L13 12.5M13 4L13 17.5M13 17.5L19.5 17.5M7.7 19A1.7 1.7 0 1 1 4.3 19A1.7 1.7 0 1 1 7.7 19ZM12.7 19A1.7 1.7 0 1 1 9.3 19A1.7 1.7 0 1 1 12.7 19Z",
-    ["fps-boost"]="M5.6 4H18.4A2.6 2.6 0 0 1 21 6.6V13.9A2.6 2.6 0 0 1 18.4 16.5H5.6A2.6 2.6 0 0 1 3 13.9V6.6A2.6 2.6 0 0 1 5.6 4ZM12.8 6.8L9.8 11.5h3.6l-1 3.7l3.8-5h-3.6ZM12 16.5L12 20M8.5 20L15.5 20",
-    ["frown"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8.2 16a4.6 4.6 0 0 1 7.6 0D9 9.8 0.9D15 9.8 0.9",
-    ["fuel"]="M5.5 20.5V5.5a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v15ZM8.8 6.5H11.2A0.8 0.8 0 0 1 12 7.3V9.2A0.8 0.8 0 0 1 11.2 10H8.8A0.8 0.8 0 0 1 8 9.2V7.3A0.8 0.8 0 0 1 8.8 6.5ZM4 20.5L16 20.5M14.5 9.5h2a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 0 3 0V9L18.5 6.5",
-    ["function"]="M14.5 4.5c-1.8-0.4-3 0.5-3.3 2L9.5 17c-0.3 1.6-1.5 2.4-3.5 2M7 10L14.5 10M13 14l5 5.5M18 14l-5 5.5",
-    ["gamepad"]="M7.5 6.5h9a4.5 4.5 0 0 1 4.4 3.7l0.9 5a2.7 2.7 0 0 1-4.7 2.2L14.5 15.5h-5L7 17.4a2.7 2.7 0 0 1-4.7-2.2l0.9-5A4.5 4.5 0 0 1 7.5 6.5ZM8 9.5L8 13.5M6 11.5L10 11.5D15.5 10.5 1D17.8 12.8 1",
-    ["gauge"]="M4.2 17.5a8.5 8.5 0 1 1 15.6 0M12 14L15.8 9.5D12 14.5 1.4M12 5.5L12 7M5.8 9L7 9.8M18.2 9L17 9.8",
-    ["gem"]="M7 4.5h10l3.5 4.5L12 20L3.5 9ZM3.5 9h17M9.5 4.5L8 9l4 11l4-11l-1.5-4.5",
-    ["gems"]="M9.5 6h6l2.5 3.2L12.5 18L7 9.2ZM7 9.2h11M10.5 6L9 9.2l3.5 8.8l3.5-8.8L14.5 6M5 4v3M3.5 5.5h3",
-    ["ghost"]="M5 20.5V11a7 7 0 0 1 14 0v9.5l-2.3-1.8l-2.4 1.8L12 18.7l-2.3 1.8l-2.4-1.8ZD9.5 11 1D14.5 11 1",
-    ["gift"]="M5.4 9H18.6A1.4 1.4 0 0 1 20 10.4V11.6A1.4 1.4 0 0 1 18.6 13H5.4A1.4 1.4 0 0 1 4 11.6V10.4A1.4 1.4 0 0 1 5.4 9ZM5.5 13v5.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V13M12 9L12 20M12 9c-3 0-5-1-5-2.8C7 4.8 8 4 9.2 4C11 4 12 6 12 9Zm0 0c3 0 5-1 5-2.8C17 4.8 16 4 14.8 4C13 4 12 6 12 9Z",
-    ["git-branch"]="M8.7 5.5A2.2 2.2 0 1 1 4.3 5.5A2.2 2.2 0 1 1 8.7 5.5ZM8.7 18.5A2.2 2.2 0 1 1 4.3 18.5A2.2 2.2 0 1 1 8.7 18.5ZM19.7 8.5A2.2 2.2 0 1 1 15.3 8.5A2.2 2.2 0 1 1 19.7 8.5ZM6.5 7.7L6.5 16.3M17.5 10.7c0 4-4 4.5-8.5 5.5",
-    ["git-commit"]="M15.6 12A3.6 3.6 0 1 1 8.4 12A3.6 3.6 0 1 1 15.6 12ZM3.5 12L8.4 12M15.6 12L20.5 12",
-    ["git-compare"]="M8.2 6A2.2 2.2 0 1 1 3.8 6A2.2 2.2 0 1 1 8.2 6ZM20.2 18A2.2 2.2 0 1 1 15.8 18A2.2 2.2 0 1 1 20.2 18ZM6 8.2v6.3a2.5 2.5 0 0 0 2.5 2.5H13M15 14.5L13 17l2 2.5M18 15.8V9.5A2.5 2.5 0 0 0 15.5 7H11M13 4.5L11 7l2 2.5",
-    ["git-merge"]="M8.7 5.5A2.2 2.2 0 1 1 4.3 5.5A2.2 2.2 0 1 1 8.7 5.5ZM8.7 18.5A2.2 2.2 0 1 1 4.3 18.5A2.2 2.2 0 1 1 8.7 18.5ZM19.7 13.5A2.2 2.2 0 1 1 15.3 13.5A2.2 2.2 0 1 1 19.7 13.5ZM6.5 7.7L6.5 16.3M6.5 7.7c0 4 3 5.8 8.8 5.8",
-    ["git-pull-request"]="M8.7 5.5A2.2 2.2 0 1 1 4.3 5.5A2.2 2.2 0 1 1 8.7 5.5ZM8.7 18.5A2.2 2.2 0 1 1 4.3 18.5A2.2 2.2 0 1 1 8.7 18.5ZM19.7 18.5A2.2 2.2 0 1 1 15.3 18.5A2.2 2.2 0 1 1 19.7 18.5ZM6.5 7.7L6.5 16.3M17.5 16.3V9.5a2 2 0 0 0-2-2H12.5M14.8 4.8L12.5 7.5l2.3 2.7",
-    ["globe"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM3.6 12h16.8M12 3.4c2.4 2.3 3.5 5.2 3.5 8.6s-1.1 6.3-3.5 8.6c-2.4-2.3-3.5-5.2-3.5-8.6S9.6 5.7 12 3.4Z",
-    ["grid"]="M5.8 4H8.7A1.8 1.8 0 0 1 10.5 5.8V8.7A1.8 1.8 0 0 1 8.7 10.5H5.8A1.8 1.8 0 0 1 4 8.7V5.8A1.8 1.8 0 0 1 5.8 4ZM15.3 4H18.2A1.8 1.8 0 0 1 20 5.8V8.7A1.8 1.8 0 0 1 18.2 10.5H15.3A1.8 1.8 0 0 1 13.5 8.7V5.8A1.8 1.8 0 0 1 15.3 4ZM5.8 13.5H8.7A1.8 1.8 0 0 1 10.5 15.3V18.2A1.8 1.8 0 0 1 8.7 20H5.8A1.8 1.8 0 0 1 4 18.2V15.3A1.8 1.8 0 0 1 5.8 13.5ZM15.3 13.5H18.2A1.8 1.8 0 0 1 20 15.3V18.2A1.8 1.8 0 0 1 18.2 20H15.3A1.8 1.8 0 0 1 13.5 18.2V15.3A1.8 1.8 0 0 1 15.3 13.5Z",
-    ["grip"]="D9 6 1.3D15 6 1.3D9 12 1.3D15 12 1.3D9 18 1.3D15 18 1.3",
-    ["group"]="M15 8A3 3 0 1 1 9 8A3 3 0 1 1 15 8ZM7.8 10.5A2.3 2.3 0 1 1 3.2 10.5A2.3 2.3 0 1 1 7.8 10.5ZM20.8 10.5A2.3 2.3 0 1 1 16.2 10.5A2.3 2.3 0 1 1 20.8 10.5ZM7.2 19.5c0.5-3 2.3-4.5 4.8-4.5s4.3 1.5 4.8 4.5M3 17c0.3-1.8 1.3-2.8 2.8-3M21 17c-0.3-1.8-1.3-2.8-2.8-3",
-    ["halo"]="M8 4.5a4 1.6 0 1 0 8 0a4 1.6 0 1 0-8 0ZM15.2 12A3.2 3.2 0 1 1 8.8 12A3.2 3.2 0 1 1 15.2 12ZM6 20c0.8-3 3-4.5 6-4.5s5.2 1.5 6 4.5",
-    ["hammer"]="M13.9 3.8L20.2 10.1C20.8 10.6 20.8 11.5 20.2 12L19 13.2C18.5 13.8 17.6 13.8 17.1 13.2L10.8 6.9C10.2 6.4 10.2 5.5 10.8 5L12 3.8C12.5 3.2 13.4 3.2 13.9 3.8ZM14 10L5.2 18.8",
-    ["hand"]="M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14 10.5V6a1.5 1.5 0 0 1 3 0v8.5a6 6 0 0 1-6 6h-0.5a5.5 5.5 0 0 1-4.6-2.5L3.7 13.6a1.5 1.5 0 0 1 2.5-1.6L8 14.2",
-    ["hard-drive"]="M4 14.5L6.6 6.8A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.3L20 14.5V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM4 14.5L20 14.5D8 16.8 0.9M11 16.8L12 16.8",
-    ["hash"]="M9.5 4L8 20M16 4L14.5 20M4.5 9L20 9M4 15L19.5 15",
-    ["headphones"]="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3M4.5 15.2a1.7 1.7 0 0 1 1.7-1.7h0.6a1.2 1.2 0 0 1 1.2 1.2v3.1a1.2 1.2 0 0 1-1.2 1.2H6.2a1.7 1.7 0 0 1-1.7-1.7ZM19.5 15.2a1.7 1.7 0 0 0-1.7-1.7h-0.6A1.2 1.2 0 0 0 16 14.7v3.1a1.2 1.2 0 0 0 1.2 1.2h0.6a1.7 1.7 0 0 0 1.7-1.7Z",
-    ["health-bar"]="M6.5 8.5H17.5A3.5 3.5 0 0 1 21 12V12A3.5 3.5 0 0 1 17.5 15.5H6.5A3.5 3.5 0 0 1 3 12V12A3.5 3.5 0 0 1 6.5 8.5ZM6.5 12L13.5 12M17 10.2v3.6M15.2 12h3.6",
-    ["heart"]="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z",
-    ["heart-health"]="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20ZM12 10.8L12 15.2M9.8 13L14.2 13",
-    ["heart-pulse"]="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20ZM4.8 12.5h3.5l1.5-2.5l2.2 4.5l1.5-2H19",
-    ["helicopter"]="M4 9.5a3 3 0 0 1 3-3h6.5a4.5 4.5 0 0 1 4.5 4.5V14a1.5 1.5 0 0 1-1.5 1.5H7a3 3 0 0 1-3-3ZM4.5 4L15 4M9.5 4L9.5 6.5M18 11h3.5M3.5 18.5h14M8 15.5v3M14 15.5v3",
-    ["helmet"]="M4.5 20V12a7.5 7.5 0 0 1 15 0v8l-3-1v-4.5h-9V19ZM12 4.5L12 9.5M8 11.5L16 11.5",
-    ["help-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM9.6 9.6a2.5 2.5 0 0 1 4.8 0.8c0 1.7-2.4 2.1-2.4 3.6D12 16.5 0.6",
-    ["history"]="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 7.8V12l2.8 1.8",
-    ["home"]="M4 11.2L12 4l8 7.2V19a1 1 0 0 1-1 1h-4.2v-5.4a1 1 0 0 0-1-1h-3.6a1 1 0 0 0-1 1V20H5a1 1 0 0 1-1-1Z",
-    ["hourglass"]="M6.5 3.5h11M6.5 20.5h11M8 3.5v3.2a4 4 0 0 0 1.7 3.3L12 12l-2.3 2a4 4 0 0 0-1.7 3.3v3.2M16 3.5v3.2a4 4 0 0 1-1.7 3.3L12 12l2.3 2a4 4 0 0 1 1.7 3.3v3.2",
-    ["hub"]="M12 3.5l7.5 4.3v8.4L12 20.5l-7.5-4.3V7.8ZM14.3 12A2.3 2.3 0 1 1 9.7 12A2.3 2.3 0 1 1 14.3 12ZM12 9.7L12 3.5M14 13.2L19.5 16.2M10 13.2L4.5 16.2",
-    ["id-card"]="M6.1 5.5H17.9A2.6 2.6 0 0 1 20.5 8.1V15.9A2.6 2.6 0 0 1 17.9 18.5H6.1A2.6 2.6 0 0 1 3.5 15.9V8.1A2.6 2.6 0 0 1 6.1 5.5ZM11 11.2A2 2 0 1 1 7 11.2A2 2 0 1 1 11 11.2ZM5.8 16.2c0.6-1.5 1.7-2.2 3.2-2.2s2.6 0.7 3.2 2.2M14.5 10L17.5 10M14.5 13.5L17.5 13.5",
-    ["image"]="M6.3 4.5H17.7A2.8 2.8 0 0 1 20.5 7.3V16.7A2.8 2.8 0 0 1 17.7 19.5H6.3A2.8 2.8 0 0 1 3.5 16.7V7.3A2.8 2.8 0 0 1 6.3 4.5ZM10.7 10A1.7 1.7 0 1 1 7.3 10A1.7 1.7 0 1 1 10.7 10ZM4 17.5l4.8-4.8a1.5 1.5 0 0 1 2.1 0l2.6 2.6l2-2a1.5 1.5 0 0 1 2.1 0l2.4 2.4",
-    ["image-play"]="M6.3 4.5H17.7A2.8 2.8 0 0 1 20.5 7.3V16.7A2.8 2.8 0 0 1 17.7 19.5H6.3A2.8 2.8 0 0 1 3.5 16.7V7.3A2.8 2.8 0 0 1 6.3 4.5ZM10 9.5v5a0.6 0.6 0 0 0 0.9 0.5l4.2-2.5a0.6 0.6 0 0 0 0-1l-4.2-2.5a0.6 0.6 0 0 0-0.9 0.5Z",
-    ["images"]="M9.9 7.5H18.1A2.4 2.4 0 0 1 20.5 9.9V16.1A2.4 2.4 0 0 1 18.1 18.5H9.9A2.4 2.4 0 0 1 7.5 16.1V9.9A2.4 2.4 0 0 1 9.9 7.5ZM4.5 15.5v-8.5a2.5 2.5 0 0 1 2.5-2.5h9M8 17.5l3-3l2.2 2.2l1.8-1.8l2.5 2.6M13.1 11.2A1.1 1.1 0 1 1 10.9 11.2A1.1 1.1 0 1 1 13.1 11.2Z",
-    ["inbox"]="M3.8 13.5L6.5 6a2 2 0 0 1 1.9-1.3h7.2a2 2 0 0 1 1.9 1.3l2.7 7.5V17a2.5 2.5 0 0 1-2.5 2.5H6.3A2.5 2.5 0 0 1 3.8 17ZM3.8 13.5h4.3a1 1 0 0 1 1 0.7a3 3 0 0 0 5.8 0a1 1 0 0 1 1-0.7h4.3",
-    ["info"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 11L12 16D12 8 0.6",
-    ["inject"]="M14.5 5.5L18.5 9.5M16.5 3.5l4 4M12.5 7.5l4 4l-6.5 6.5H8l-2-2v-2ZM5.5 18.5L3.5 20.5M9.5 12.5L11.5 14.5",
-    ["inventory"]="M5.1 3.8H7.3A1.3 1.3 0 0 1 8.6 5.1V7.3A1.3 1.3 0 0 1 7.3 8.6H5.1A1.3 1.3 0 0 1 3.8 7.3V5.1A1.3 1.3 0 0 1 5.1 3.8ZM10.9 3.8H13.1A1.3 1.3 0 0 1 14.4 5.1V7.3A1.3 1.3 0 0 1 13.1 8.6H10.9A1.3 1.3 0 0 1 9.6 7.3V5.1A1.3 1.3 0 0 1 10.9 3.8ZM16.7 3.8H18.9A1.3 1.3 0 0 1 20.2 5.1V7.3A1.3 1.3 0 0 1 18.9 8.6H16.7A1.3 1.3 0 0 1 15.4 7.3V5.1A1.3 1.3 0 0 1 16.7 3.8ZM5.1 9.6H7.3A1.3 1.3 0 0 1 8.6 10.9V13.1A1.3 1.3 0 0 1 7.3 14.4H5.1A1.3 1.3 0 0 1 3.8 13.1V10.9A1.3 1.3 0 0 1 5.1 9.6ZM10.9 9.6H13.1A1.3 1.3 0 0 1 14.4 10.9V13.1A1.3 1.3 0 0 1 13.1 14.4H10.9A1.3 1.3 0 0 1 9.6 13.1V10.9A1.3 1.3 0 0 1 10.9 9.6ZM16.7 9.6H18.9A1.3 1.3 0 0 1 20.2 10.9V13.1A1.3 1.3 0 0 1 18.9 14.4H16.7A1.3 1.3 0 0 1 15.4 13.1V10.9A1.3 1.3 0 0 1 16.7 9.6ZM5.1 15.4H7.3A1.3 1.3 0 0 1 8.6 16.7V18.9A1.3 1.3 0 0 1 7.3 20.2H5.1A1.3 1.3 0 0 1 3.8 18.9V16.7A1.3 1.3 0 0 1 5.1 15.4ZM10.9 15.4H13.1A1.3 1.3 0 0 1 14.4 16.7V18.9A1.3 1.3 0 0 1 13.1 20.2H10.9A1.3 1.3 0 0 1 9.6 18.9V16.7A1.3 1.3 0 0 1 10.9 15.4ZM16.7 15.4H18.9A1.3 1.3 0 0 1 20.2 16.7V18.9A1.3 1.3 0 0 1 18.9 20.2H16.7A1.3 1.3 0 0 1 15.4 18.9V16.7A1.3 1.3 0 0 1 16.7 15.4Z",
-    ["joystick"]="M14.8 6.5A2.8 2.8 0 1 1 9.2 6.5A2.8 2.8 0 1 1 14.8 6.5ZM12 9.3L12 14M4.5 20v-1.5a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3V20ZD8.5 18 0.8D15.5 18 0.8",
-    ["key"]="M12.2 15.5A4.2 4.2 0 1 1 3.8 15.5A4.2 4.2 0 1 1 12.2 15.5ZM11 12.5L20 3.5M16.5 7l2.5 2.5M14 9.5l2 2",
-    ["key-code"]="M6.3 5.5H17.7A2.8 2.8 0 0 1 20.5 8.3V15.7A2.8 2.8 0 0 1 17.7 18.5H6.3A2.8 2.8 0 0 1 3.5 15.7V8.3A2.8 2.8 0 0 1 6.3 5.5ZM8.5 10.5L6.5 12l2 1.5M15.5 10.5l2 1.5l-2 1.5M12.8 9.5L11.2 14.5",
-    ["keyboard"]="M5.2 6.5H18.8A2.4 2.4 0 0 1 21.2 8.9V15.1A2.4 2.4 0 0 1 18.8 17.5H5.2A2.4 2.4 0 0 1 2.8 15.1V8.9A2.4 2.4 0 0 1 5.2 6.5ZM6.5 10.2L6.5 10.2M10 10.2L10.2 10.2M13.8 10.2L14 10.2M17.5 10.2L17.5 10.2M8 14L16 14",
-    ["laptop"]="M6.5 17V7.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2V17M3.5 17h17v0.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7Z",
-    ["layers"]="M12 4L20.5 8.8L12 13.6L3.5 8.8ZM3.5 12.3L12 17.1l8.5-4.8M3.5 15.8L12 20.6l8.5-4.8",
-    ["leaderboard"]="M4.8 12H7.7A1.3 1.3 0 0 1 9 13.3V19.2A1.3 1.3 0 0 1 7.7 20.5H4.8A1.3 1.3 0 0 1 3.5 19.2V13.3A1.3 1.3 0 0 1 4.8 12ZM10.6 8H13.4A1.3 1.3 0 0 1 14.8 9.3V19.2A1.3 1.3 0 0 1 13.4 20.5H10.6A1.3 1.3 0 0 1 9.2 19.2V9.3A1.3 1.3 0 0 1 10.6 8ZM16.3 14.5H19.2A1.3 1.3 0 0 1 20.5 15.8V19.2A1.3 1.3 0 0 1 19.2 20.5H16.3A1.3 1.3 0 0 1 15 19.2V15.8A1.3 1.3 0 0 1 16.3 14.5ZM12 2.8l0.9 1.6l1.6 0.2l-1.2 1.1l0.3 1.7l-1.6-0.9l-1.6 0.9l0.3-1.7l-1.2-1.1l1.6-0.2Z",
-    ["leaf"]="M5 19C3.5 11 8 4.5 19.5 4.5C19.8 14 14.5 19.5 8 18.8M5 19c2.5-5 5.5-8 10-10.5",
-    ["level-up"]="M12 3.5L18.5 11H15v5H9v-5H5.5ZM8 20L16 20",
-    ["line-chart"]="M4 4v14.5a1.5 1.5 0 0 0 1.5 1.5H20M7.5 15l3.5-4.5l3 2.5l5-6",
-    ["link"]="M10 14a4.2 4.2 0 0 0 5.9 0.4l3-3a4.2 4.2 0 0 0-5.9-5.9l-1.1 1.1M14 10a4.2 4.2 0 0 0-5.9-0.4l-3 3a4.2 4.2 0 0 0 5.9 5.9l1.1-1.1",
-    ["link-2"]="M9.5 7H8a5 5 0 0 0 0 10h1.5M14.5 7H16a5 5 0 0 1 0 10h-1.5M8.5 12L15.5 12",
-    ["list"]="D5 7 1.1D5 12 1.1D5 17 1.1M9.5 7L19.5 7M9.5 12L19.5 12M9.5 17L19.5 17",
-    ["loader"]="M12 3.5L12 6.5M12 17.5L12 20.5M3.5 12L6.5 12M17.5 12L20.5 12M6 6L8.1 8.1M15.9 15.9L18 18M6 18L8.1 15.9M15.9 8.1L18 6",
-    ["locate"]="M17.8 12A5.8 5.8 0 1 1 6.2 12A5.8 5.8 0 1 1 17.8 12ZM12 3.5L12 6.5M12 17.5L12 20.5M3.5 12L6.5 12M17.5 12L20.5 12D12 12 1.3",
-    ["lock"]="M7.8 10.5H16.2A2.8 2.8 0 0 1 19 13.3V17.7A2.8 2.8 0 0 1 16.2 20.5H7.8A2.8 2.8 0 0 1 5 17.7V13.3A2.8 2.8 0 0 1 7.8 10.5ZM8 10.5V8a4 4 0 0 1 8 0v2.5D12 15.5 1.2",
-    ["log-in"]="M14.5 4.5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3M10 7.5l4.5 4.5L10 16.5M14.5 12L4.5 12",
-    ["log-out"]="M9.5 4.5h-3a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3M14 7.5l4.5 4.5l-4.5 4.5M18.5 12L8.5 12",
-    ["lua-moon"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM15.8 13.8A4.6 4.6 0 0 1 10.2 8.2a4.6 4.6 0 1 0 5.6 5.6ZM18.8 6.7A1.5 1.5 0 1 1 15.8 6.7A1.5 1.5 0 1 1 18.8 6.7Z",
-    ["mail"]="M6.1 5.5H17.9A2.6 2.6 0 0 1 20.5 8.1V15.9A2.6 2.6 0 0 1 17.9 18.5H6.1A2.6 2.6 0 0 1 3.5 15.9V8.1A2.6 2.6 0 0 1 6.1 5.5ZM4.5 8.2L12 13.2l7.5-5",
-    ["map"]="M3.5 6.5L9 4.5l6 2.2l5.5-2v13l-5.5 2l-6-2.2l-5.5 2ZM9 4.5L9 17.3M15 6.7L15 19.5",
-    ["map-pin"]="M12 20.5s-6.5-5.5-6.5-10.8a6.5 6.5 0 0 1 13 0c0 5.3-6.5 10.8-6.5 10.8ZM14.4 9.7A2.4 2.4 0 1 1 9.6 9.7A2.4 2.4 0 1 1 14.4 9.7Z",
-    ["map-route"]="M8 18A2 2 0 1 1 4 18A2 2 0 1 1 8 18ZM8 18h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h4M18 3a2.8 2.8 0 0 0-2.8 2.8c0 2 2.8 4.5 2.8 4.5s2.8-2.5 2.8-4.5A2.8 2.8 0 0 0 18 3Z",
-    ["maximize"]="M7.1 4.5H16.9A2.6 2.6 0 0 1 19.5 7.1V16.9A2.6 2.6 0 0 1 16.9 19.5H7.1A2.6 2.6 0 0 1 4.5 16.9V7.1A2.6 2.6 0 0 1 7.1 4.5Z",
-    ["medal"]="M17.5 14.5A5.5 5.5 0 1 1 6.5 14.5A5.5 5.5 0 1 1 17.5 14.5ZM8.5 10L6.5 3.5h4L12 7M15.5 10l2-6.5h-4L12 7M12 12l1 2h2l-1.6 1.3l0.6 2L12 16l-2 1.3l0.6-2L9 14h2Z",
-    ["megaphone"]="M4 10.5v3a1 1 0 0 0 1 1h2.5L16 19V5L7.5 9.5H5a1 1 0 0 0-1 1ZM7.5 14.5L8.7 19.5M19 9.5a3.5 3.5 0 0 1 0 5",
-    ["meh"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8.8 15L15.2 15D9 9.8 0.9D15 9.8 0.9",
-    ["memory-card"]="M7 3.5h7.5L19 8v10.5a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5.5 18.5V5A1.5 1.5 0 0 1 7 3.5ZM9 7L9 10M12 7L12 10M15 8.5L15 10",
-    ["menu"]="M4.5 7L19.5 7M4.5 12L19.5 12M4.5 17L13.5 17",
-    ["message-circle"]="M4.5 19.5l1.1-3.7A8 8 0 1 1 9 18.9Z",
-    ["message-square"]="M5.5 4.5h13a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H10l-4.2 3.5a0.5 0.5 0 0 1-0.8-0.4V17a2 2 0 0 1-0.5-0.5V6.5a2 2 0 0 1 2-2Z",
-    ["mic"]="M12 3.5H12A3 3 0 0 1 15 6.5V12A3 3 0 0 1 12 15H12A3 3 0 0 1 9 12V6.5A3 3 0 0 1 12 3.5ZM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5M9 20.5h6",
-    ["mic-off"]="M9 6.5V6.5a3 3 0 0 1 6 0V11M9 9.5V12a3 3 0 0 0 4.8 2.4M5.5 11.5a6.5 6.5 0 0 0 9.8 5.6M18.5 11.5c0 0.8-0.1 1.5-0.4 2.2M12 18v2.5M9 20.5h6M4 4L20 20",
-    ["minimize"]="M5 18L19 18",
-    ["minus"]="M5 12L19 12",
-    ["monitor"]="M5.9 4.5H18.1A2.4 2.4 0 0 1 20.5 6.9V13.6A2.4 2.4 0 0 1 18.1 16H5.9A2.4 2.4 0 0 1 3.5 13.6V6.9A2.4 2.4 0 0 1 5.9 4.5ZM12 16L12 19.5M8 19.5L16 19.5",
-    ["moon"]="M19.8 14.2A8 8 0 0 1 9.8 4.2a8 8 0 1 0 10 10Z",
-    ["moon-star"]="M17.5 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 8 9.5ZM17 4v3.5M15.2 5.8h3.6",
-    ["more-horizontal"]="D5.5 12 1.5D12 12 1.5D18.5 12 1.5",
-    ["more-vertical"]="D12 5.5 1.5D12 12 1.5D12 18.5 1.5",
-    ["motorcycle"]="M9 16.5A3 3 0 1 1 3 16.5A3 3 0 1 1 9 16.5ZM21 16.5A3 3 0 1 1 15 16.5A3 3 0 1 1 21 16.5ZM6 16.5l3-6h5l4 6M14 10.5l-1.5-4h-3M10 14h5M12.5 6.5L16 6.5",
-    ["mountain"]="M3 19.5L9.5 7.5a1 1 0 0 1 1.8 0L14 12.5l1.5-2.3a1 1 0 0 1 1.7 0L21 19.5ZM8 11.5l1.5 1.3l1.5-1.3",
-    ["mouse"]="M12 3.5c-3.6 0-6 2.3-6 5.8v5.4c0 3.5 2.4 5.8 6 5.8s6-2.3 6-5.8V9.3c0-3.5-2.4-5.8-6-5.8ZM12 3.8L12 9.5M6.2 9.5L17.8 9.5",
-    ["mouse-pointer"]="M6 4.5v14.2l3.6-3.3l2.6 5.1l2.3-1.1l-2.5-5l4.8-0.3Z",
-    ["move"]="M12 3.5L12 20.5M3.5 12L20.5 12M9 6.5L12 3.5l3 3M9 17.5l3 3l3-3M6.5 9L3.5 12l3 3M17.5 9l3 3l-3 3",
-    ["mushroom"]="M4 12.5a8 8 0 0 1 16 0ZM9.5 12.5v4.5a2.5 2.5 0 0 0 5 0v-4.5D9 9.5 0.9D14.5 8.5 0.9",
-    ["music"]="M9 17.5V6.5l10-2v11M9 17.5A2.5 2.5 0 1 1 4 17.5A2.5 2.5 0 1 1 9 17.5ZM19 15.5A2.5 2.5 0 1 1 14 15.5A2.5 2.5 0 1 1 19 15.5Z",
-    ["navigation"]="M4.6 11L19.4 4.6L13 19.4l-2.2-6.2Z",
-    ["network"]="M10.4 3.5H13.6A1.4 1.4 0 0 1 15 4.9V7.1A1.4 1.4 0 0 1 13.6 8.5H10.4A1.4 1.4 0 0 1 9 7.1V4.9A1.4 1.4 0 0 1 10.4 3.5ZM4.4 15.5H7.6A1.4 1.4 0 0 1 9 16.9V19.1A1.4 1.4 0 0 1 7.6 20.5H4.4A1.4 1.4 0 0 1 3 19.1V16.9A1.4 1.4 0 0 1 4.4 15.5ZM16.4 15.5H19.6A1.4 1.4 0 0 1 21 16.9V19.1A1.4 1.4 0 0 1 19.6 20.5H16.4A1.4 1.4 0 0 1 15 19.1V16.9A1.4 1.4 0 0 1 16.4 15.5ZM12 8.5v3.5M6 15.5V12h12v3.5",
-    ["noclip"]="M10.7 3.5H13.3A1.2 1.2 0 0 1 14.5 4.7V19.3A1.2 1.2 0 0 1 13.3 20.5H10.7A1.2 1.2 0 0 1 9.5 19.3V4.7A1.2 1.2 0 0 1 10.7 3.5ZM3.5 12L20.5 12M17 8.5L20.5 12L17 15.5",
-    ["notebook"]="M7.5 3.5h9a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-9a1.5 1.5 0 0 1-1.5-1.5v-14A1.5 1.5 0 0 1 7.5 3.5ZM9.5 3.5L9.5 20.5M12.5 8L15.5 8M12.5 11.5L15.5 11.5",
-    ["npc"]="M11.5 9.5A3 3 0 1 1 5.5 9.5A3 3 0 1 1 11.5 9.5ZM3 20c0.7-3.2 2.7-4.8 5.5-4.8S13.3 16.8 14 20M14.5 3.5h5a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5H18l-2 1.8V9.5h-1.5A1.5 1.5 0 0 1 13 8V5a1.5 1.5 0 0 1 1.5-1.5ZD15.5 6.5 0.6D17.5 6.5 0.6",
-    ["offline"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM7.5 12L16.5 12",
-    ["online"]="M15.6 12A3.6 3.6 0 1 1 8.4 12A3.6 3.6 0 1 1 15.6 12ZM6.6 6.6a7.7 7.7 0 0 0 0 10.8M17.4 6.6a7.7 7.7 0 0 1 0 10.8",
-    ["package"]="M12 3.5L19.8 7.8v8.4L12 20.5L4.2 16.2V7.8ZM8 5.7l7.8 4.3V13M4.5 8L12 12.2L19.5 8M12 12.2L12 20.3",
-    ["paintbrush"]="M19.6 4.4c-4 2.6-7 5.8-8.7 9.2l1.4 1.4c3.4-1.7 6.6-4.7 9.2-8.7ZM10.8 13.7c-2.4-0.4-4.4 1.3-4.4 3.4c0 1.2-0.8 2-2 2.4c1.7 0.9 4.4 0.9 5.9-0.5c1.1-1 1.5-2.5 0.5-5.3Z",
-    ["palette"]="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 2-0.8 2-1.8c0-0.5-0.2-0.9-0.5-1.3c-0.3-0.4-0.5-0.8-0.5-1.3c0-1 0.8-1.8 1.8-1.8H17.5A3 3 0 0 0 20.5 11.8C20.5 7.2 16.7 3.5 12 3.5ZD7.8 11.5 1.1D10 7.6 1.1D14.5 7.6 1.1",
-    ["panel-bottom"]="M6.1 4.5H17.9A2.6 2.6 0 0 1 20.5 7.1V16.9A2.6 2.6 0 0 1 17.9 19.5H6.1A2.6 2.6 0 0 1 3.5 16.9V7.1A2.6 2.6 0 0 1 6.1 4.5ZM3.5 14L20.5 14",
-    ["paperclip"]="M19.5 11.2L12 18.7a5 5 0 0 1-7-7l7.8-7.8a3.3 3.3 0 0 1 4.7 4.7L9.7 16.4a1.7 1.7 0 0 1-2.3-2.3L14.5 7",
-    ["parentheses"]="M9.5 4.5c-2.5 2-3.5 4.5-3.5 7.5s1 5.5 3.5 7.5M14.5 4.5c2.5 2 3.5 4.5 3.5 7.5s-1 5.5-3.5 7.5",
-    ["parking"]="M7.5 4H16.5A3.5 3.5 0 0 1 20 7.5V16.5A3.5 3.5 0 0 1 16.5 20H7.5A3.5 3.5 0 0 1 4 16.5V7.5A3.5 3.5 0 0 1 7.5 4ZM9.8 16.5v-9h3.5a2.8 2.8 0 0 1 0 5.6H9.8",
-    ["password"]="M5.6 7.5H18.4A2.6 2.6 0 0 1 21 10.1V13.9A2.6 2.6 0 0 1 18.4 16.5H5.6A2.6 2.6 0 0 1 3 13.9V10.1A2.6 2.6 0 0 1 5.6 7.5ZD7.5 12 1D12 12 1D16.5 12 1",
-    ["pause"]="M8 4.5H9A1.5 1.5 0 0 1 10.5 6V18A1.5 1.5 0 0 1 9 19.5H8A1.5 1.5 0 0 1 6.5 18V6A1.5 1.5 0 0 1 8 4.5ZM15 4.5H16A1.5 1.5 0 0 1 17.5 6V18A1.5 1.5 0 0 1 16 19.5H15A1.5 1.5 0 0 1 13.5 18V6A1.5 1.5 0 0 1 15 4.5Z",
-    ["pause-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM10 9.3L10 14.7M14 9.3L14 14.7",
-    ["paw"]="M12 12.5c-2.8 0-5 2.4-5 4.3c0 1.6 1.3 2.2 2.4 2.2c1 0 1.7-0.5 2.6-0.5s1.6 0.5 2.6 0.5c1.1 0 2.4-0.6 2.4-2.2c0-1.9-2.2-4.3-5-4.3ZM7.7 10A1.7 1.7 0 1 1 4.3 10A1.7 1.7 0 1 1 7.7 10ZM11.2 6.5A1.7 1.7 0 1 1 7.8 6.5A1.7 1.7 0 1 1 11.2 6.5ZM16.2 6.5A1.7 1.7 0 1 1 12.8 6.5A1.7 1.7 0 1 1 16.2 6.5ZM19.7 10A1.7 1.7 0 1 1 16.3 10A1.7 1.7 0 1 1 19.7 10Z",
-    ["pencil"]="M5 19l0.9-3.8L16.3 3.8a1.9 1.9 0 0 1 2.7 0l1.2 1.2a1.9 1.9 0 0 1 0 2.7L8.8 19.1ZM14.2 6L18 9.8",
-    ["percent"]="M18.5 5.5L5.5 18.5M9.6 7.2A2.4 2.4 0 1 1 4.8 7.2A2.4 2.4 0 1 1 9.6 7.2ZM19.2 16.8A2.4 2.4 0 1 1 14.4 16.8A2.4 2.4 0 1 1 19.2 16.8Z",
-    ["pie-chart"]="M20.2 14.5A8.6 8.6 0 1 1 9.5 3.8M13.5 3.6a8.6 8.6 0 0 1 6.9 6.9h-6.9Z",
-    ["piggy-bank"]="M6.5 8.8A7 7 0 0 1 12 7h2.5a5.5 5.5 0 0 1 5 3.5h1v3.2l-1.6 0.8A4.7 4.7 0 0 1 16.5 17v2.3h-2.3V18H10v1.3H7.7V16.5a6 6 0 0 1-2.2-3.6H3.5v-2.3l2.3-0.4ZD14.8 11.8 0.8M9.5 7a2 2 0 0 1 2-2",
-    ["pin"]="M14.5 4L20 9.5l-2 0.8l-3.2 3.2l0.4 3.5l-1.3 1.3l-3.5-3.5l-4.6 4.6l-0.7-0.7l4.6-4.6L6.2 10.6l1.3-1.3l3.5 0.4L14.2 6.5Z",
-    ["plane"]="M12 3.5c1.1 0 1.8 0.9 1.8 2V9.5l7 4.2v2l-7-2.2V18l2 1.5v1.3L12 19.8l-3.8 1v-1.3l2-1.5v-4.5l-7 2.2v-2l7-4.2V5.5c0-1.1 0.7-2 1.8-2Z",
-    ["play"]="M8 5.5v13a1 1 0 0 0 1.5 0.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5Z",
-    ["player"]="M10.6 3.5H13.4A1.6 1.6 0 0 1 15 5.1V7.9A1.6 1.6 0 0 1 13.4 9.5H10.6A1.6 1.6 0 0 1 9 7.9V5.1A1.6 1.6 0 0 1 10.6 3.5ZM6.5 13a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v7.5h-4v-4h-3v4h-4Z",
-    ["plug"]="M9 3.5L9 8M15 3.5L15 8M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0ZM12 17L12 20.5",
-    ["plugin"]="M8.5 3.5v4M15.5 3.5v4M6 7.5h12v3.5a6 6 0 0 1-6 6a6 6 0 0 1-6-6ZM12 17L12 20.5",
-    ["plus"]="M12 5L12 19M5 12L19 12",
-    ["pointer-click"]="M9.5 9.5l9 3.2l-3.8 1.8l-1.8 3.8ZM9 4L9 5.8M4 9L5.8 9M5.5 5.5L6.8 6.8M12.5 5.5L11.2 6.8",
-    ["portal"]="M12 3.5a6 8.5 0 1 0 0 17a6 8.5 0 1 0 0-17ZM12 7a2.8 5 0 1 0 0 10a2.8 5 0 1 0 0-10Z",
-    ["potion"]="M10 3.5h4M10.5 3.5V8L5.8 16.2A2.6 2.6 0 0 0 8 20h8a2.6 2.6 0 0 0 2.2-3.8L13.5 8V3.5M7.8 14.5c1.5-0.8 2.8-0.8 4.2 0s2.7 0.8 4.2 0D11 17.5 0.6",
-    ["power"]="M7 6.6a8 8 0 1 0 10 0M12 3.5L12 11.5",
-    ["power-plug-off"]="M9 3.5V8M15 3.5V8M7 8h10v3.2a5 5 0 0 1-1.5 3.6M8.3 14.8A5 5 0 0 1 7 11.2V8M12 16.5L12 20.5M4 4L20 20",
-    ["printer"]="M7 8.5V4.5h10v4M7 16H5.5a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2H17M8.2 13.5H15.8A1.2 1.2 0 0 1 17 14.7V18.3A1.2 1.2 0 0 1 15.8 19.5H8.2A1.2 1.2 0 0 1 7 18.3V14.7A1.2 1.2 0 0 1 8.2 13.5Z",
-    ["progress"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 3.4v8.6l6.1 6.1A8.6 8.6 0 0 0 12 3.4Z",
-    ["puzzle"]="M10 4.5a2 2 0 0 1 4 0v1.5h3.5a1 1 0 0 1 1 1V10.5h1.5a2 2 0 0 1 0 4h-1.5V19a1 1 0 0 1-1 1H14v-1.5a2 2 0 0 0-4 0V20H5.5a1 1 0 0 1-1-1v-4.5H6a2 2 0 0 0 0-4H4.5V7a1 1 0 0 1 1-1H10Z",
-    ["qr-code"]="M5.4 4H8.6A1.4 1.4 0 0 1 10 5.4V8.6A1.4 1.4 0 0 1 8.6 10H5.4A1.4 1.4 0 0 1 4 8.6V5.4A1.4 1.4 0 0 1 5.4 4ZM15.4 4H18.6A1.4 1.4 0 0 1 20 5.4V8.6A1.4 1.4 0 0 1 18.6 10H15.4A1.4 1.4 0 0 1 14 8.6V5.4A1.4 1.4 0 0 1 15.4 4ZM5.4 14H8.6A1.4 1.4 0 0 1 10 15.4V18.6A1.4 1.4 0 0 1 8.6 20H5.4A1.4 1.4 0 0 1 4 18.6V15.4A1.4 1.4 0 0 1 5.4 14ZM14 14L14 14.1M17 14L20 14M14 17.5L17 17.5M20 17.5L20 20M14 20L17 20M17 17L17 17.1",
-    ["quest"]="M7.5 4.5h9A2 2 0 0 1 18.5 6.5V17a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 17V6.5a2 2 0 0 1 2-2ZM12 8L12 12.5D12 15.5 0.7",
-    ["radar"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM16.5 12A4.5 4.5 0 1 1 7.5 12A4.5 4.5 0 1 1 16.5 12ZM12 12L17.5 6.5D15.8 14.8 1",
-    ["radio"]="M6.1 9H17.9A2.6 2.6 0 0 1 20.5 11.6V17.4A2.6 2.6 0 0 1 17.9 20H6.1A2.6 2.6 0 0 1 3.5 17.4V11.6A2.6 2.6 0 0 1 6.1 9ZM7 9L17.5 4M18 14.5A2.5 2.5 0 1 1 13 14.5A2.5 2.5 0 1 1 18 14.5ZM6.5 13.5L9.5 13.5M6.5 16.5L9.5 16.5",
-    ["rainbow"]="M3.5 18.5a8.5 8.5 0 0 1 17 0M7 18.5a5 5 0 0 1 10 0M10.2 18.5a1.8 1.8 0 0 1 3.6 0",
-    ["rank"]="M5 5.5L12 3.5l7 2v7.5c0 3.5-3 6-7 7.5c-4-1.5-7-4-7-7.5ZM8.5 10.5L12 8l3.5 2.5M8.5 14.5L12 12l3.5 2.5",
-    ["receipt"]="M6 3.5h12v17l-2-1.3l-2 1.3l-2-1.3l-2 1.3l-2-1.3l-2 1.3ZM9 8.5L15 8.5M9 12L15 12M9 15.5L12.5 15.5",
-    ["redo"]="M15.5 4.8L19.5 9L15.5 13.2M19.2 9L10 9C7 9 4.5 11.5 4.5 14.5C4.5 17.5 7 20 10 20L14.5 20",
-    ["refresh-ccw"]="M18.4 8C17 5.7 14.4 4.3 11.7 4.4C9 4.5 6.6 6 5.3 8.4M4.1 4.2L5.3 8.4L9.5 7.1M5.5 16C7 18.3 9.6 19.7 12.3 19.6C15 19.5 17.4 18 18.7 15.6M19.9 19.8L18.7 15.6L14.5 16.9",
-    ["refresh-cw"]="M5.5 8A7.6 7.6 0 0 1 18.7 8.4M19.9 4.2L18.7 8.4L14.5 7.1M18.4 16A7.6 7.6 0 0 1 5.3 15.6M4.1 19.8L5.3 15.6L9.5 16.9",
-    ["regex"]="M12 5L12 13M8.3 7L15.7 11M8.3 11L15.7 7D7 18 1.3",
-    ["rejoin"]="M4 20.5h9M6 20.5V5.5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2V12M20 14.5a3.5 3.5 0 1 1-1-2.4M20.2 10.2V12.5H18",
-    ["repeat"]="M4 11V10a3 3 0 0 1 3-3h11M15 4l3.5 3L15 10M20 13v1a3 3 0 0 1-3 3H6M9 20l-3.5-3L9 14",
-    ["respawn"]="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.8 4.2v4.3h-4.3M13.8 10.2A1.8 1.8 0 1 1 10.2 10.2A1.8 1.8 0 1 1 13.8 10.2ZM8.8 16.2c0.5-1.8 1.7-2.7 3.2-2.7s2.7 0.9 3.2 2.7",
-    ["rewind"]="M20.5 7L20.5 17C20.5 17.3 20.4 17.6 20.1 17.7C19.9 17.8 19.6 17.8 19.3 17.7L12.7 12.7C12.4 12.6 12.3 12.3 12.3 12C12.3 11.7 12.4 11.4 12.7 11.3L19.3 6.3C19.6 6.2 19.9 6.2 20.1 6.3C20.4 6.5 20.5 6.7 20.5 7ZM11.5 7L11.5 17C11.5 17.3 11.3 17.6 11.1 17.7C10.9 17.8 10.6 17.8 10.3 17.7L3.7 12.7C3.5 12.6 3.3 12.3 3.3 12C3.3 11.7 3.5 11.4 3.7 11.3L10.3 6.3C10.6 6.2 10.9 6.2 11.1 6.3C11.3 6.5 11.5 6.7 11.5 7Z",
-    ["road"]="M8 3.5L4.5 20.5M16 3.5l3.5 17M12 4.5L12 7M12 10.5L12 13.5M12 17L12 19.5",
-    ["rocket"]="M12 3.5c3.5 2 5.5 5.5 5.5 9.5l-2 2.5h-7L6.5 13c0-4 2-7.5 5.5-9.5ZM13.7 10A1.7 1.7 0 1 1 10.3 10A1.7 1.7 0 1 1 13.7 10ZM9.5 15.5L8 20.5l4-2l4 2l-1.5-5",
-    ["rotate-cw"]="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.8 4.2v4.3h-4.3",
-    ["route"]="M8.2 18A2.2 2.2 0 1 1 3.8 18A2.2 2.2 0 1 1 8.2 18ZM20.2 6A2.2 2.2 0 1 1 15.8 6A2.2 2.2 0 1 1 20.2 6ZM8.2 18h6.8a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8",
-    ["rss"]="M5 11a8 8 0 0 1 8 8M5 5.5A13.5 13.5 0 0 1 18.5 19D6 18 1.6",
-    ["ruler"]="M4.7 15.6L15.6 4.7a1.5 1.5 0 0 1 2.1 0l1.6 1.6a1.5 1.5 0 0 1 0 2.1L8.4 19.3a1.5 1.5 0 0 1-2.1 0l-1.6-1.6a1.5 1.5 0 0 1 0-2.1ZM8.5 12.6L10.5 14.6M11 9.6L13 11.6M13.8 7L15.8 9",
-    ["safe"]="M6.1 4.5H17.9A2.6 2.6 0 0 1 20.5 7.1V15.9A2.6 2.6 0 0 1 17.9 18.5H6.1A2.6 2.6 0 0 1 3.5 15.9V7.1A2.6 2.6 0 0 1 6.1 4.5ZM15.4 11.5A3.4 3.4 0 1 1 8.6 11.5A3.4 3.4 0 1 1 15.4 11.5ZM12 11.5L13.6 10M7 18.5L7 20M17 18.5L17 20",
-    ["sailboat"]="M12 3.5v12H5.5ZM12 7.5c3 1.8 5 4.5 5.5 8.5H12M3.5 18.5h17l-2.2 2.2H5.7Z",
-    ["save"]="M5.5 5.5a1 1 0 0 1 1-1h9.2l3.8 3.8V18.5a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1ZM8.5 4.5V8.5a0.8 0.8 0 0 0 0.8 0.8h5a0.8 0.8 0 0 0 0.8-0.8V4.5M8 19.5v-5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v5",
-    ["scale"]="M12 4L12 20M7 20L17 20M4.5 7L19.5 7M4.5 7L2.5 13a2.7 2.7 0 0 0 4 0ZM19.5 7l-2 6a2.7 2.7 0 0 0 4 0Z",
-    ["scan-eye"]="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12s2-3.5 5-3.5s5 3.5 5 3.5s-2 3.5-5 3.5S7 12 7 12ZD12 12 1.2",
-    ["scissors"]="M9 6.5A2.5 2.5 0 1 1 4 6.5A2.5 2.5 0 1 1 9 6.5ZM9 17.5A2.5 2.5 0 1 1 4 17.5A2.5 2.5 0 1 1 9 17.5ZM8.3 8.3L19.5 19.5M8.3 15.7L19.5 4.5",
-    ["scooter"]="M8.2 18A2.2 2.2 0 1 1 3.8 18A2.2 2.2 0 1 1 8.2 18ZM20.2 18A2.2 2.2 0 1 1 15.8 18A2.2 2.2 0 1 1 20.2 18ZM8.2 18H16l-1.5-12.5M12.5 5.5h4",
-    ["screwdriver"]="M16.9 3.7C17.6 3 18.6 3 19.2 3.7L20.3 4.8C21 5.4 21 6.4 20.3 7L16.4 11C15.8 11.6 14.8 11.6 14.1 11L13 9.9C12.4 9.2 12.4 8.2 13 7.6ZM13.6 10.4L6.1 17.9M5.3 17.2L4.7 19.4L6.8 18.7",
-    ["script-scroll"]="M7.5 4.5h10a2 2 0 0 1 2 2v1.5H9.5v9.5a2 2 0 0 1-4 0V6.5a2 2 0 0 1 2-2ZM9.5 17.5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V16h-8M12.5 11L16.5 11M12.5 13.8L16.5 13.8",
-    ["search"]="M17 10.5A6.5 6.5 0 1 1 4 10.5A6.5 6.5 0 1 1 17 10.5ZM15.3 15.3L20 20",
-    ["send"]="M20.5 3.5L3.5 10.7l6.6 2.8l2.8 6.6ZM10.1 13.5L20.5 3.5",
-    ["send-message"]="M20.5 4L3.5 10l6.5 2.8L12.8 19.5ZM10 12.8L20.5 4",
-    ["server"]="M6.2 4H17.8A2.2 2.2 0 0 1 20 6.2V8.3A2.2 2.2 0 0 1 17.8 10.5H6.2A2.2 2.2 0 0 1 4 8.3V6.2A2.2 2.2 0 0 1 6.2 4ZM6.2 13.5H17.8A2.2 2.2 0 0 1 20 15.7V17.8A2.2 2.2 0 0 1 17.8 20H6.2A2.2 2.2 0 0 1 4 17.8V15.7A2.2 2.2 0 0 1 6.2 13.5ZD8 7.2 1D8 16.8 1M12 7.2L16 7.2M12 16.8L16 16.8",
-    ["server-hop"]="M5.3 4H12.7A1.8 1.8 0 0 1 14.5 5.8V7.7A1.8 1.8 0 0 1 12.7 9.5H5.3A1.8 1.8 0 0 1 3.5 7.7V5.8A1.8 1.8 0 0 1 5.3 4ZM5.3 11H12.7A1.8 1.8 0 0 1 14.5 12.8V14.7A1.8 1.8 0 0 1 12.7 16.5H5.3A1.8 1.8 0 0 1 3.5 14.7V12.8A1.8 1.8 0 0 1 5.3 11ZD6.5 6.8 0.8D6.5 13.8 0.8M16.5 10.2L20.5 10.2M18.5 8l2 2.2l-2 2.2M3.5 20L14.5 20",
-    ["settings"]="M10.4 5.3L10.8 2.9L13.2 2.9L13.6 5.3A6.9 6.9 0 0 1 15.6 6.1L17.6 4.7L19.3 6.4L17.9 8.4A6.9 6.9 0 0 1 18.7 10.4L21.1 10.8L21.1 13.2L18.7 13.6A6.9 6.9 0 0 1 17.9 15.6L19.3 17.6L17.6 19.3L15.6 17.9A6.9 6.9 0 0 1 13.6 18.7L13.2 21.1L10.8 21.1L10.4 18.7A6.9 6.9 0 0 1 8.4 17.9L6.4 19.3L4.7 17.6L6.1 15.6A6.9 6.9 0 0 1 5.3 13.6L2.9 13.2L2.9 10.8L5.3 10.4A6.9 6.9 0 0 1 6.1 8.4L4.7 6.4L6.4 4.7L8.4 6.1A6.9 6.9 0 0 1 10.4 5.3ZM14.8 12A2.8 2.8 0 1 1 9.2 12A2.8 2.8 0 1 1 14.8 12Z",
-    ["settings-2"]="M9.2 5.4L10 3L14 3L14.8 5.4A7.2 7.2 0 0 1 16.4 6.3L18.8 5.8L20.8 9.2L19.1 11.1A7.2 7.2 0 0 1 19.1 12.9L20.8 14.8L18.8 18.2L16.4 17.7A7.2 7.2 0 0 1 14.8 18.6L14 21L10 21L9.2 18.6A7.2 7.2 0 0 1 7.6 17.7L5.2 18.2L3.2 14.8L4.9 12.9A7.2 7.2 0 0 1 4.9 11.1L3.2 9.2L5.2 5.8L7.6 6.3A7.2 7.2 0 0 1 9.2 5.4ZM14.6 12A2.6 2.6 0 1 1 9.4 12A2.6 2.6 0 1 1 14.6 12Z",
-    ["share"]="M5 12.5v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5M12 15L12 4M7.8 8L12 3.8L16.2 8",
-    ["share-2"]="M14 5l6 5.5l-6 5.5v-3.2c-4 0-7 1-9 4.5c0.5-5 3.5-8.5 9-9.3Z",
-    ["share-nodes"]="M9 12A2.5 2.5 0 1 1 4 12A2.5 2.5 0 1 1 9 12ZM20 6A2.5 2.5 0 1 1 15 6A2.5 2.5 0 1 1 20 6ZM20 18A2.5 2.5 0 1 1 15 18A2.5 2.5 0 1 1 20 18ZM8.8 10.8L15.2 7.2M8.8 13.2L15.2 16.8",
-    ["shield"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6Z",
-    ["shield-alert"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM12 8.3L12 12.2D12 15.2 0.5",
-    ["shield-check"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM8.8 12.1l2.3 2.3l4.2-4.5",
-    ["shield-half"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM12 3.3V20.7c-4-1.5-7-4.7-7-9.1V6Z",
-    ["shield-lock"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM10.2 11H13.8A1 1 0 0 1 14.8 12V14.4A1 1 0 0 1 13.8 15.4H10.2A1 1 0 0 1 9.2 14.4V12A1 1 0 0 1 10.2 11ZM10.3 11v-0.8a1.7 1.7 0 0 1 3.4 0V11",
-    ["shield-off"]="M9.5 4.4L12 3.3L19 6v5.6a9.5 9.5 0 0 1-0.7 3.5M16.2 18.2A10 10 0 0 1 12 20.7c-4-1.5-7-4.7-7-9.1V6l1.5-0.6M4 4L20 20",
-    ["shield-plus"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM12 8.8L12 14.2M9.3 11.5L14.7 11.5",
-    ["shield-sword"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM12 7L12 14.5M9.8 10L14.2 10",
-    ["shield-x"]="M12 3.3L19 6v5.6c0 4.4-3 7.6-7 9.1c-4-1.5-7-4.7-7-9.1V6ZM9.7 9.7l4.6 4.6M14.3 9.7l-4.6 4.6",
-    ["ship"]="M3.5 14.5L12 12l8.5 2.5l-1.8 3.8a2 2 0 0 1-1.8 1.2H7.1a2 2 0 0 1-1.8-1.2ZM12 12V7.5M9 9.5h6M12 4v3.5",
-    ["shopping-bag"]="M5.5 8h13l1 11.2a1 1 0 0 1-1 1.1H5.5a1 1 0 0 1-1-1.1ZM8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5",
-    ["shopping-cart"]="M3.5 4.5h2.3l2 10h9.8l1.9-7.2H7M10.9 19A1.4 1.4 0 1 1 8.1 19A1.4 1.4 0 1 1 10.9 19ZM17.9 19A1.4 1.4 0 1 1 15.1 19A1.4 1.4 0 1 1 17.9 19Z",
-    ["shrink"]="M9.5 4.5V8A1.5 1.5 0 0 1 8 9.5H4.5M19.5 9.5H16A1.5 1.5 0 0 1 14.5 8V4.5M14.5 19.5V16a1.5 1.5 0 0 1 1.5-1.5h3.5M4.5 14.5H8A1.5 1.5 0 0 1 9.5 16v3.5",
-    ["shuffle"]="M4 7h2.5a4.5 4.5 0 0 1 3.6 1.8l3.8 5.4a4.5 4.5 0 0 0 3.6 1.8H20M17 13.5l3 2.5l-3 2.5M4 17h2.5a4.5 4.5 0 0 0 3.1-1.2M13.9 8.2A4.5 4.5 0 0 1 17 7h3M17 4.5L20 7l-3 2.5",
-    ["sidebar"]="M6.1 4.5H17.9A2.6 2.6 0 0 1 20.5 7.1V16.9A2.6 2.6 0 0 1 17.9 19.5H6.1A2.6 2.6 0 0 1 3.5 16.9V7.1A2.6 2.6 0 0 1 6.1 4.5ZM9.5 4.5L9.5 19.5",
-    ["signal"]="M5 19L5 16M9.7 19L9.7 13M14.3 19L14.3 9.5M19 19L19 5.5",
-    ["signpost"]="M12 3.5L12 20.5M5.5 6.5h10.3l2.7 2.6l-2.7 2.6H5.5ZM18.5 14.2H8.2l-2.7 2.6l2.7 2.6h10.3Z",
-    ["siren"]="M6.5 18.5v-5a5.5 5.5 0 0 1 11 0v5ZM4 20.5h16M12 3L12 4.5M4.2 6L5.3 7M19.8 6L18.7 7M9.5 12.5L9.5 14.5",
-    ["skip-back"]="M18 6.2L18 17.8C18 18.1 17.9 18.4 17.6 18.5C17.4 18.6 17.1 18.6 16.8 18.5L8.2 12.7C8 12.6 7.8 12.3 7.8 12C7.8 11.7 8 11.4 8.2 11.3L16.8 5.5C17.1 5.4 17.4 5.4 17.6 5.5C17.9 5.7 18 5.9 18 6.2ZM5.5 5.5L5.5 18.5",
-    ["skip-forward"]="M6 6.2v11.6a0.8 0.8 0 0 0 1.2 0.7l8.6-5.8a0.8 0.8 0 0 0 0-1.4L7.2 5.5A0.8 0.8 0 0 0 6 6.2ZM18.5 5.5L18.5 18.5",
-    ["skull"]="M12 3.5c-4.4 0-7.5 3-7.5 7c0 2.5 1.2 4.2 3 5.2V19a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3.3c1.8-1 3-2.7 3-5.2c0-4-3.1-7-7.5-7ZM10.5 11A1.5 1.5 0 1 1 7.5 11A1.5 1.5 0 1 1 10.5 11ZM16.5 11A1.5 1.5 0 1 1 13.5 11A1.5 1.5 0 1 1 16.5 11ZM12 13.5L11 15.5M10.5 17.5L10.5 20M13.5 17.5L13.5 20",
-    ["sleep"]="M5 5.5h5.5L5 12h5.5M13 12h4.5L13 17.5h4.5M16.5 4h3l-3 3.2h3",
-    ["sliders"]="M4 7L20 7M4 17L20 17M11.4 7A2.4 2.4 0 1 1 6.6 7A2.4 2.4 0 1 1 11.4 7ZM17.4 17A2.4 2.4 0 1 1 12.6 17A2.4 2.4 0 1 1 17.4 17Z",
-    ["sliders-vertical"]="M7 4L7 20M17 4L17 20M9.4 15A2.4 2.4 0 1 1 4.6 15A2.4 2.4 0 1 1 9.4 15ZM19.4 9A2.4 2.4 0 1 1 14.6 9A2.4 2.4 0 1 1 19.4 9Z",
-    ["smartphone"]="M9.6 3.5H14.4A2.6 2.6 0 0 1 17 6.1V17.9A2.6 2.6 0 0 1 14.4 20.5H9.6A2.6 2.6 0 0 1 7 17.9V6.1A2.6 2.6 0 0 1 9.6 3.5ZM10.5 17.5L13.5 17.5",
-    ["smile"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM8.2 14.2a4.6 4.6 0 0 0 7.6 0D9 9.8 0.9D15 9.8 0.9",
-    ["snowflake"]="M12 3.5L12 20.5M4.6 7.8L19.4 16.2M4.6 16.2L19.4 7.8M9.5 5.5L12 7.5l2.5-2M9.5 18.5L12 16.5l2.5 2",
-    ["sort"]="M5 7L13 7M5 12L10 12M5 17L7 17M16.5 16.5V6.5M13.5 13.5l3 3l3-3",
-    ["sparkle"]="M12 3.5c0.6 4.6 2.5 6.7 8 8.5c-5.5 1.8-7.4 3.9-8 8.5c-0.6-4.6-2.5-6.7-8-8.5c5.5-1.8 7.4-3.9 8-8.5Z",
-    ["speed-boots"]="M9 4h5v6l4 2a2.5 2.5 0 0 1 1.5 2.3V17a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 17V5.5A1.5 1.5 0 0 1 9 4ZM2.5 9L5.5 9M2.5 13L5.5 13",
-    ["spell-book"]="M6.5 3.5h11A1.5 1.5 0 0 1 19 5v13.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5V5a1.5 1.5 0 0 1 1.5-1.5ZM12 7.5l1.1 2.4l2.6 0.3l-1.9 1.8l0.5 2.6l-2.3-1.3l-2.3 1.3l0.5-2.6l-1.9-1.8l2.6-0.3Z",
-    ["spinner"]="M20.5 12a8.5 8.5 0 1 1-8.5-8.5",
-    ["sprout"]="M12 20.5L12 11.5M12 11.5c0-3.5-2.5-5.5-7-5.5c0 3.5 2.5 5.5 7 5.5ZM12 13.5c0-3 2-5 7-5c0 3-2 5-7 5Z",
-    ["star"]="M12 3.8l2.5 5.2l5.7 0.8l-4.1 4l1 5.7l-5.1-2.7l-5.1 2.7l1-5.7l-4.1-4l5.7-0.8Z",
-    ["stop"]="M8.1 5.5H15.9A2.6 2.6 0 0 1 18.5 8.1V15.9A2.6 2.6 0 0 1 15.9 18.5H8.1A2.6 2.6 0 0 1 5.5 15.9V8.1A2.6 2.6 0 0 1 8.1 5.5Z",
-    ["stop-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM10.4 9.2H13.6A1.2 1.2 0 0 1 14.8 10.4V13.6A1.2 1.2 0 0 1 13.6 14.8H10.4A1.2 1.2 0 0 1 9.2 13.6V10.4A1.2 1.2 0 0 1 10.4 9.2Z",
-    ["store"]="M4 9.5L5.5 4.5h13L20 9.5a2.6 2.6 0 0 1-5.3 0a2.6 2.6 0 0 1-5.4 0A2.6 2.6 0 0 1 4 9.5ZM5.5 12v7.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V12M10 20.5v-4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v4",
-    ["submarine"]="M3.5 13a4.5 4.5 0 0 1 4.5-4.5h8.5a4.5 4.5 0 0 1 0 9H8A4.5 4.5 0 0 1 3.5 13ZM11 8.5V5.5h3v3M12 5.5V4M10.2 13A1.2 1.2 0 1 1 7.8 13A1.2 1.2 0 1 1 10.2 13ZM14.2 13A1.2 1.2 0 1 1 11.8 13A1.2 1.2 0 1 1 14.2 13ZM21 11.5L21 14.5",
-    ["subtitles"]="M5.8 5.5H18.2A2.8 2.8 0 0 1 21 8.3V15.7A2.8 2.8 0 0 1 18.2 18.5H5.8A2.8 2.8 0 0 1 3 15.7V8.3A2.8 2.8 0 0 1 5.8 5.5ZM7 11.5L10 11.5M13 11.5L17 11.5M7 15L12 15M15 15L17 15",
-    ["sun"]="M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12ZM12 3L12 5M12 19L12 21M3 12L5 12M19 12L21 12M5.6 5.6L7 7M17 17L18.4 18.4M5.6 18.4L7 17M17 7L18.4 5.6",
-    ["sunrise"]="M7 16a5 5 0 0 1 10 0M3 19.5L21 19.5M12 5L12 8M4.6 10.5L6.2 11.8M19.4 10.5L17.8 11.8M9.5 6.5L12 4l2.5 2.5",
-    ["sword"]="M21.6 3.4C21.3 5.7 20 8.4 17.9 10.5L11.7 16.7L8.3 13.3L14.5 7.1C16.6 5 19.3 3.7 21.6 3.4ZM5.9 10.1C6.3 12.8 12.2 18.7 14.9 19.1M9.4 15.6L6.7 18.3M6.4 20.5C5.9 21.1 5 21.1 4.5 20.5C3.9 20 3.9 19.1 4.5 18.6C5 18 5.9 18 6.4 18.6C7 19.1 7 20 6.4 20.5Z",
-    ["swords"]="M19 4.4C18.7 6 17.9 7.7 16.4 9.2L11.2 14.4L9 12.2L14.2 7C15.7 5.5 17.4 4.7 19 4.4ZM6.4 11.2C6.8 12.8 10.6 16.6 12.2 17M8.6 14.8L6.9 16.5M5 4.4C6.6 4.7 8.3 5.5 9.8 7L15 12.2L12.8 14.4L7.6 9.2C6.2 7.7 5.3 6 5 4.4ZM11.8 17C13.4 16.6 17.2 12.8 17.6 11.2M15.4 14.8L17.1 16.5",
-    ["tablet"]="M7.6 3.5H16.4A2.6 2.6 0 0 1 19 6.1V17.9A2.6 2.6 0 0 1 16.4 20.5H7.6A2.6 2.6 0 0 1 5 17.9V6.1A2.6 2.6 0 0 1 7.6 3.5ZM10.5 17.5L13.5 17.5",
-    ["tag"]="M3.8 12.3V5.5a1.7 1.7 0 0 1 1.7-1.7h6.8a1.7 1.7 0 0 1 1.2 0.5l7.3 7.3a1.7 1.7 0 0 1 0 2.4l-6.8 6.8a1.7 1.7 0 0 1-2.4 0l-7.3-7.3a1.7 1.7 0 0 1-0.5-1.2ZD8 8 1.1",
-    ["tanker"]="M2.5 14.5h19l-2 3.8a2 2 0 0 1-1.8 1.2H6.3a2 2 0 0 1-1.8-1.2ZM5 14.5v-2a1.5 1.5 0 0 1 1.5-1.5h9a1.5 1.5 0 0 1 1.5 1.5v2M10.5 11L10.5 14.5M18.5 14.5V7.5h-2V9M17.5 7.5v-2",
-    ["target"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM16.8 12A4.8 4.8 0 1 1 7.2 12A4.8 4.8 0 1 1 16.8 12ZD12 12 1.3",
-    ["target-check"]="M20 12.5a8 8 0 1 1-8-8M12 8.5a4 4 0 1 0 4 4M12 12.5L20.5 4M17 4h3.5v3.5",
-    ["taxi"]="M5 16.5v-3.2a2 2 0 0 1 0.3-1l1.8-3.8a2 2 0 0 1 1.8-1.2h6.2a2 2 0 0 1 1.8 1.2l1.8 3.8a2 2 0 0 1 0.3 1v3.2a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1ZM10 5.5V4h4v1.5M5.2 12.5L18.8 12.5D8.5 15 0.9D15.5 15 0.9",
-    ["teleport"]="M3.5 12L12.5 12M9 8.5L12.5 12L9 15.5M18 6.5a3 5.5 0 1 0 0 11a3 5.5 0 1 0 0-11Z",
-    ["terminal"]="M5 7.5L10 12l-5 4.5M12.5 17L19 17",
-    ["terminal-window"]="M6.1 4.5H17.9A2.6 2.6 0 0 1 20.5 7.1V16.9A2.6 2.6 0 0 1 17.9 19.5H6.1A2.6 2.6 0 0 1 3.5 16.9V7.1A2.6 2.6 0 0 1 6.1 4.5ZM7.5 9.8l2.7 2.2l-2.7 2.2M12.5 14.5L16 14.5",
-    ["thermometer"]="M10 14.2V5.5a2 2 0 0 1 4 0v8.7a4 4 0 1 1-4 0ZM13.2 16.5A1.2 1.2 0 1 1 10.8 16.5A1.2 1.2 0 1 1 13.2 16.5ZM12 8L12 15",
-    ["thumbs-down"]="M8 13V4.5H5.5A1.5 1.5 0 0 0 4 6v5.5A1.5 1.5 0 0 0 5.5 13ZM8 13l3.5 6.5a1.8 1.8 0 0 0 3.3-1.2L14 14.5h4.7a1.8 1.8 0 0 0 1.8-2.2l-1.3-6A2.2 2.2 0 0 0 17 4.5H8",
-    ["thumbs-up"]="M8 11V19.5H5.5A1.5 1.5 0 0 1 4 18v-5.5A1.5 1.5 0 0 1 5.5 11ZM8 11l3.5-6.5a1.8 1.8 0 0 1 3.3 1.2L14 9.5h4.7a1.8 1.8 0 0 1 1.8 2.2l-1.3 6A2.2 2.2 0 0 1 17 19.5H8",
-    ["timer"]="M19.2 13.5A7.2 7.2 0 1 1 4.8 13.5A7.2 7.2 0 1 1 19.2 13.5ZM9.8 3.5L14.2 3.5M12 3.5L12 6.3M12 10v3.5l2.2 1.4M18.3 7.2L19.5 6",
-    ["toggle-left"]="M8 7H16A5 5 0 0 1 21 12V12A5 5 0 0 1 16 17H8A5 5 0 0 1 3 12V12A5 5 0 0 1 8 7ZM10.2 12A2.2 2.2 0 1 1 5.8 12A2.2 2.2 0 1 1 10.2 12Z",
-    ["toggle-right"]="M8 7H16A5 5 0 0 1 21 12V12A5 5 0 0 1 16 17H8A5 5 0 0 1 3 12V12A5 5 0 0 1 8 7ZM18.2 12A2.2 2.2 0 1 1 13.8 12A2.2 2.2 0 1 1 18.2 12Z",
-    ["tools"]="M19.1 2.8L16.2 5.7C15.6 6.3 15.6 7.2 16.2 7.8C16.8 8.4 17.7 8.4 18.3 7.8L21.2 4.9C22.1 6.6 21.8 8.7 20.5 10.1C19.2 11.4 17.1 11.9 15.4 11.2L6.5 20.1C5.8 20.8 4.6 20.8 3.9 20.1C3.2 19.4 3.2 18.2 3.9 17.5L12.8 8.6C12.1 6.9 12.6 4.8 13.9 3.5C15.3 2.2 17.4 1.9 19.1 2.8ZM3.9 6.8C3 6 3 5.1 3.9 4.3L4.3 3.9C5.1 3 6 3 6.8 3.9L10.2 7.3C10.9 7.9 10.9 8.6 10.2 9.2L9.2 10.2C8.6 10.9 7.9 10.9 7.3 10.2ZM9.7 9.7L17.9 17.9M17.1 18.8L19.2 19.2L18.8 17.1",
-    ["tornado"]="M4 5L20 5M6 9L18 9M8 13L16 13M10 17L14 17M11.5 20.5L12.5 20.5",
-    ["traffic-cone"]="M10 4.5h4L18.5 18h-13ZM7.8 12L16.2 12M3.5 20.5h17",
-    ["train"]="M8 3.5h8a3 3 0 0 1 3 3V15a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6.5a3 3 0 0 1 3-3ZM5 10.5L19 10.5D8.5 14.5 0.9D15.5 14.5 0.9M8 18L6 21M16 18L18 21",
-    ["tram"]="M8 6.5H16A3 3 0 0 1 19 9.5V14.5A3 3 0 0 1 16 17.5H8A3 3 0 0 1 5 14.5V9.5A3 3 0 0 1 8 6.5ZM5 12L19 12M9.5 3.5L14.5 3.5M12 3.5L12 6.5D8.5 14.8 0.8D15.5 14.8 0.8M7 17.5L5.5 20.5M17 17.5L18.5 20.5",
-    ["trash"]="M4 6.5L20 6.5M9.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v1.5M6.2 6.5l0.8 11.8a2 2 0 0 0 2 1.7h6a2 2 0 0 0 2-1.7l0.8-11.8M10 10.5L10 16M14 10.5L14 16",
-    ["treasure-chest"]="M4 11V8.5a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3V11ZM5.5 11H18.5A1.5 1.5 0 0 1 20 12.5V18A1.5 1.5 0 0 1 18.5 19.5H5.5A1.5 1.5 0 0 1 4 18V12.5A1.5 1.5 0 0 1 5.5 11ZM11.4 9.8H12.6A0.9 0.9 0 0 1 13.5 10.7V12.7A0.9 0.9 0 0 1 12.6 13.6H11.4A0.9 0.9 0 0 1 10.5 12.7V10.7A0.9 0.9 0 0 1 11.4 9.8Z",
-    ["tree"]="M12 3.5c-3 2.5-5.5 5.5-5.5 8.5a3 3 0 0 0 2 2.8c-1.7 0.8-3 2.2-3 3.7h13c0-1.5-1.3-2.9-3-3.7a3 3 0 0 0 2-2.8c0-3-2.5-6-5.5-8.5ZM12 18.5L12 20.5",
-    ["trending-down"]="M3.5 7l6 6l3.5-3.5l7.5 7.5M15 17h5.5v-5.5",
-    ["trending-up"]="M3.5 17l6-6l3.5 3.5L20.5 7M15 7h5.5v5.5",
-    ["trophy"]="M7.5 4h9v5a4.5 4.5 0 0 1-9 0ZM7.5 6H4.5v1.5A3.5 3.5 0 0 0 8 11M16.5 6h3v1.5A3.5 3.5 0 0 1 16 11M12 13.5L12 17M8.5 20.5v-1.5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v1.5Z",
-    ["truck"]="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 14 6.5V16H3ZM14 9.5h3.5l3 3.5V16H14ZM9 17.5A2 2 0 1 1 5 17.5A2 2 0 1 1 9 17.5ZM18.5 17.5A2 2 0 1 1 14.5 17.5A2 2 0 1 1 18.5 17.5Z",
-    ["ufo"]="M3.5 14.5c0-1.5 3.8-2.8 8.5-2.8s8.5 1.3 8.5 2.8s-3.8 2.8-8.5 2.8S3.5 16 3.5 14.5ZM7.5 12.5C7.5 9.5 9.5 7 12 7s4.5 2.5 4.5 5.5M7.5 19L6.5 21M12 19.3L12 21.5M16.5 19L17.5 21",
-    ["umbrella"]="M3.5 12.5a8.5 8.5 0 0 1 17 0c-1.5-1.5-3.2-1.5-4.2 0c-1.1-1.5-3.1-1.5-4.2 0c-1.1-1.5-3.1-1.5-4.2 0c-1.1-1.5-2.8-1.5-4.2 0ZM12 12.5V18a2 2 0 0 0 4 0M12 4L12 3.5",
-    ["undo"]="M8.5 4.8L4.5 9l4 4.2M4.8 9H14a5.5 5.5 0 0 1 0 11H9.5",
-    ["unlink"]="M10 14a4.2 4.2 0 0 0 5.9 0.4l3-3a4.2 4.2 0 0 0-5.9-5.9l-0.5 0.5M14 10a4.2 4.2 0 0 0-5.9-0.4l-3 3a4.2 4.2 0 0 0 5.9 5.9l0.5-0.5M3.5 3.5L6 6M18 18L20.5 20.5",
-    ["unlock"]="M7.8 10.5H16.2A2.8 2.8 0 0 1 19 13.3V17.7A2.8 2.8 0 0 1 16.2 20.5H7.8A2.8 2.8 0 0 1 5 17.7V13.3A2.8 2.8 0 0 1 7.8 10.5ZM8 10.5V8a4 4 0 0 1 7.7-1.5D12 15.5 1.2",
-    ["upload"]="M12 15L12 4M7.5 8.5L12 4l4.5 4.5M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2",
-    ["usb"]="M12 3.5L12 17M8.8 10.5L12 13.5l3.2-3M13.8 19A1.8 1.8 0 1 1 10.2 19A1.8 1.8 0 1 1 13.8 19ZM10 6.5l2-3l2 3ZM7 8.5h3v3H7ZM18.7 9A1.2 1.2 0 1 1 16.3 9A1.2 1.2 0 1 1 18.7 9Z",
-    ["user"]="M15.8 8A3.8 3.8 0 1 1 8.2 8A3.8 3.8 0 1 1 15.8 8ZM4.8 20c0.8-3.8 3.5-6 7.2-6s6.4 2.2 7.2 6",
-    ["user-check"]="M13.6 8A3.6 3.6 0 1 1 6.4 8A3.6 3.6 0 1 1 13.6 8ZM3.8 19.5c0.8-3.4 3.3-5 6.2-5s5.4 1.6 6.2 5M16.5 11.5l2 2l3.5-3.8",
-    ["user-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM14.8 10A2.8 2.8 0 1 1 9.2 10A2.8 2.8 0 1 1 14.8 10ZM6.8 18c1-2.2 2.8-3.2 5.2-3.2s4.2 1 5.2 3.2",
-    ["user-minus"]="M13.6 8A3.6 3.6 0 1 1 6.4 8A3.6 3.6 0 1 1 13.6 8ZM3.8 19.5c0.8-3.4 3.3-5 6.2-5s4.2 0.8 5.4 2.3M16 13L22 13",
-    ["user-plus"]="M13.6 8A3.6 3.6 0 1 1 6.4 8A3.6 3.6 0 1 1 13.6 8ZM3.8 19.5c0.8-3.4 3.3-5 6.2-5s4.2 0.8 5.4 2.3M19 10L19 16M16 13L22 13",
-    ["users"]="M12.3 8.5A3.3 3.3 0 1 1 5.7 8.5A3.3 3.3 0 1 1 12.3 8.5ZM2.8 19.5c0.7-3.3 3.1-5 6.2-5s5.5 1.7 6.2 5M15.5 5.5a3.3 3.3 0 0 1 0 6M17.5 14.8c1.8 0.6 3.1 2.2 3.7 4.7",
-    ["variable"]="M8 4.5c-2 3-3 5.2-3 7.5s1 4.5 3 7.5M16 4.5c2 3 3 5.2 3 7.5s-1 4.5-3 7.5M9.5 9.5L14.5 14.5M14.5 9.5l-5 5",
-    ["verified"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM12 7.5l1.3 2.6l2.9 0.4l-2.1 2l0.5 2.9l-2.6-1.4l-2.6 1.4l0.5-2.9l-2.1-2l2.9-0.4Z",
-    ["video"]="M5.8 6.5H13.2A2.8 2.8 0 0 1 16 9.3V14.7A2.8 2.8 0 0 1 13.2 17.5H5.8A2.8 2.8 0 0 1 3 14.7V9.3A2.8 2.8 0 0 1 5.8 6.5ZM16 10.8l4.2-2.6a0.7 0.7 0 0 1 1 0.6v6.4a0.7 0.7 0 0 1-1 0.6L16 13.2",
-    ["volcano"]="M3.5 20L9 10h6l5.5 10ZM9 10L7.5 5.5M12 9V4M15 10l1.5-4.5",
-    ["volume"]="M5 9.5h2.5L12 5.5v13l-4.5-4H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1ZM15.5 9a4 4 0 0 1 0 6M18.2 6.5a7.5 7.5 0 0 1 0 11",
-    ["volume-low"]="M5 9.5h2.5L12 5.5v13l-4.5-4H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1ZM15.5 9a4 4 0 0 1 0 6",
-    ["volume-mute"]="M5 9.5h2.5L12 5.5v13l-4.5-4H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1ZM16 9.5l4.5 5M20.5 9.5l-4.5 5",
-    ["wallet"]="M5 7.5a2 2 0 0 1 2-2h10v3M5 7.5v10a2 2 0 0 0 2 2h11.5a1 1 0 0 0 1-1V9.5a1 1 0 0 0-1-1H7a2 2 0 0 1-2-1ZD16 14 1.1",
-    ["wand"]="M5 19L15.5 8.5M15 4.5l4.5 4.5l-2.2 2.2L12.8 6.7ZM5 19l-1.2 1.2M6 4L6 7M4.5 5.5L7.5 5.5M19 15L19 18M17.5 16.5L20.5 16.5",
-    ["waves"]="M3 9c1.5-1.5 3-1.5 4.5 0s3 1.5 4.5 0s3-1.5 4.5 0s3 1.5 4.5 0M3 14c1.5-1.5 3-1.5 4.5 0s3 1.5 4.5 0s3-1.5 4.5 0s3 1.5 4.5 0M3 19c1.5-1.5 3-1.5 4.5 0s3 1.5 4.5 0s3-1.5 4.5 0s3 1.5 4.5 0",
-    ["webcam"]="M18.5 10A6.5 6.5 0 1 1 5.5 10A6.5 6.5 0 1 1 18.5 10ZM14.5 10A2.5 2.5 0 1 1 9.5 10A2.5 2.5 0 1 1 14.5 10ZM8.5 20.5h7M12 16.5v4",
-    ["webhook"]="M14.6 7A2.6 2.6 0 1 1 9.4 7A2.6 2.6 0 1 1 14.6 7ZM8.6 18A2.6 2.6 0 1 1 3.4 18A2.6 2.6 0 1 1 8.6 18ZM20.6 18A2.6 2.6 0 1 1 15.4 18A2.6 2.6 0 1 1 20.6 18ZM10.8 9.2L7 15.8M15 15.5l-2-3.5M8.6 18h6.8",
-    ["wifi"]="M3.2 9.2a13 13 0 0 1 17.6 0M6.2 12.5a8.8 8.8 0 0 1 11.6 0M9.2 15.8a4.5 4.5 0 0 1 5.6 0D12 19 1.2",
-    ["wifi-off"]="M9.8 5.6A13 13 0 0 1 20.8 9.2M3.2 9.2a13 13 0 0 1 2.6-1.8M6.2 12.5a8.8 8.8 0 0 1 3-1.8M14.4 11.2a8.8 8.8 0 0 1 3.4 1.3M9.2 15.8a4.5 4.5 0 0 1 5.6 0D12 19 1.2M4 4L20 20",
-    ["wind"]="M3.5 9h10.5a2.8 2.8 0 1 0-2.8-2.8M3.5 14h14.5a2.8 2.8 0 1 1-2.8 2.8M3.5 11.5L8.5 11.5",
-    ["wizard-hat"]="M12 3.5c0.4 2.5 3 5.5 4 11.5H8c1-6 3.6-9 4-11.5ZM3.5 18L20.5 18M9 12L15 12",
-    ["workflow"]="M5 3.5H8A1.5 1.5 0 0 1 9.5 5V8A1.5 1.5 0 0 1 8 9.5H5A1.5 1.5 0 0 1 3.5 8V5A1.5 1.5 0 0 1 5 3.5ZM16 14.5H19A1.5 1.5 0 0 1 20.5 16V19A1.5 1.5 0 0 1 19 20.5H16A1.5 1.5 0 0 1 14.5 19V16A1.5 1.5 0 0 1 16 14.5ZM6.5 9.5v3a3 3 0 0 0 3 3h5",
-    ["wrench"]="M18.8 2.8L15.5 6.1C14.8 6.8 14.8 7.9 15.5 8.5C16.1 9.2 17.2 9.2 17.9 8.5L21.2 5.2C22.1 7.1 21.8 9.5 20.3 11C18.8 12.6 16.5 13.1 14.6 12.3L6.9 19.9C6.1 20.7 4.9 20.7 4.1 19.9C3.3 19.1 3.3 17.9 4.1 17.1L11.7 9.4C10.9 7.5 11.4 5.2 13 3.7C14.5 2.2 16.9 1.9 18.8 2.8Z",
-    ["x"]="M6 6L18 18M18 6L6 18",
-    ["x-circle"]="M20.6 12A8.6 8.6 0 1 1 3.4 12A8.6 8.6 0 1 1 20.6 12ZM9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6",
-    ["xp"]="M12 3c0.4 2.8 1.5 4 4.2 4.5c-2.7 0.6-3.8 1.7-4.2 4.5c-0.4-2.8-1.5-3.9-4.2-4.5C10.5 7 11.6 5.8 12 3ZM6.2 15H17.8A2.2 2.2 0 0 1 20 17.2V17.2A2.2 2.2 0 0 1 17.8 19.5H6.2A2.2 2.2 0 0 1 4 17.2V17.2A2.2 2.2 0 0 1 6.2 15ZM7 17.2L12 17.2",
-    ["zap"]="M13.5 3.5L5.5 13.5h5.8l-0.8 7l8-10h-5.8Z",
-    ["zoom-in"]="M17 10.5A6.5 6.5 0 1 1 4 10.5A6.5 6.5 0 1 1 17 10.5ZM15.3 15.3L20 20M10.5 8L10.5 13M8 10.5L13 10.5",
-    ["zoom-out"]="M17 10.5A6.5 6.5 0 1 1 4 10.5A6.5 6.5 0 1 1 17 10.5ZM15.3 15.3L20 20M8 10.5L13 10.5"
-}
-
-aD.Alias= {
-    main="home",
-    combat="swords",
-    fight="swords",
-    esp="eye",
-    visual="eye",
-    visuals="eye",
-    gear="settings",
-    config="settings",
-    players="users",
-    aim="crosshair",
-    aimbot="crosshair",
-    defense="shield",
-    bolt="zap",
-    speed="zap",
-    misc="grid",
-    edit="pencil",
-    add="plus",
-    arrow="arrow-right",
-    world="globe",
-    color="palette",
-    close="x",
-    warn="alert-triangle",
-    warning="alert-triangle",
-    farm="sprout",
-    auto="refresh-cw",
-    loop="repeat",
-    util="tools",
-    utility="tools",
-    refresh="refresh-cw",
-    mouse="mouse-pointer",
-    cursor="mouse-pointer",
-    success="check-circle",
-    error="x-circle",
-    delete="trash",
-    remove="trash",
-    search="search",
-    discord="message-circle",
-    script="script-scroll",
-    scripts="script-scroll",
-    exploit="bug",
-    visualize="eye",
-    movement="dash",
-    teleports="teleport"
-}
-
-aD.Custom= {}
-
-aD.Flat= {}
-
-local aE= {
-    M=2,
-    L=2,
-    H=1,
-    V=1,
-    C=6,
-    S=4,
-    Q=4,
-    T=2,
-    A=7,
-    Z=0
-}
-
-local function aF(a0)a0=string.lower(tostring(a0))a0=string.gsub(a0, "[%s_]+", "-")return a0 end;
-local function aG(aH)local aI= {}
-
-local aJ,
-aK=1,
-#aH;
-local aL=nil;
-local function aM()while aJ<=aK do local aN=string.sub(aH, aJ, aJ)if aN==" "or aN==","or aN=="\n"or aN=="\t"or aN=="\r"then aJ=aJ+1 else break end end end;
-local function aO()aM()local aP,
-aQ=string.find(aH, "^[%-%+]?%d*%.?%d*", aJ)if not aP or aQ<aP then return nil end;
-local aR=string.sub(aH, aP, aQ)local aS,
-aT=string.find(aH, "^[eE][%-%+]?%d+", aQ+1)if aS then aR=aR..string.sub(aH, aS, aT)aQ=aT end;
-aJ=aQ+1;
-return tonumber(aR)end;
-local function aU()aM()local aN=string.sub(aH, aJ, aJ)if aN=="0"or aN=="1"then aJ=aJ+1;
-return tonumber(aN)end;
-return nil end;
-while aJ<=aK do aM()if aJ>aK then break end;
-local aN=string.sub(aH, aJ, aJ)if string.match(aN, "%a")then aL=aN;
-aJ=aJ+1;
-if string.upper(aL)=="Z"then table.insert(aI, {
-    aL, {}
-}
-
-)end elseif aL==nil then break end;
-local aV=aL and string.upper(aL)if aV and aV~="Z"then local aW= {}
-
-local aX=true;
-local aY=aE[aV]for aZ=1,
-aY do local a_;
-if aV=="A"and(aZ==4 or aZ==5)then a_=aU()else a_=aO()end;
-if a_==nil then aX=false;
-break end;
-aW[aZ]=a_ end;
-if not aX then break end;
-table.insert(aI, {
-    aL, aW
-}
-
-)if aL=="M"then aL="L"elseif aL=="m"then aL="l"end end end;
-return aI end;
-local function b0(b1, b2, b3, b4, b5, b6, b7, at, au)local b8= {}
-
-if b3==0 or b4==0 then return b8 end;
-b3,
-b4=math.abs(b3),
-math.abs(b4)local b9=math.rad(b5)local ba,
-bb=math.cos(b9),
-math.sin(b9)local bc,
-bd=(b1-at)/2,
-(b2-au)/2;
-local be=ba*bc+bb*bd;
-local bf=-bb*bc+ba*bd;
-local bg=be*be/(b3*b3)+bf*bf/(b4*b4)if bg>1 then local aZ=math.sqrt(bg)b3=b3*aZ;
-b4=b4*aZ end;
-local aO=b3*b3*b4*b4-b3*b3*bf*bf-b4*b4*be*be;
-local bh=b3*b3*bf*bf+b4*b4*be*be;
-local bi=math.sqrt(math.max(0, aO/bh))if b6==b7 then bi=-bi end;
-local bj=bi*b3*bf/b4;
-local bk=-bi*b4*be/b3;
-local bl=ba*bj-bb*bk+(b1+at)/2;
-local bm=bb*bj+ba*bk+(b2+au)/2;
-local function bn(bo, bp, bq, br)return math.atan2(bo*br-bp*bq, bo*bq+bp*br)end;
-local bs=bn(1, 0, (be-bj)/b3, (bf-bk)/b4)local bt=bn((be-bj)/b3, (bf-bk)/b4, (-be-bj)/b3, (-bf-bk)/b4)if b7==0 and bt>0 then bt=bt-2*math.pi end;
-if b7==1 and bt<0 then bt=bt+2*math.pi end;
-local bu=math.max(1, math.ceil(math.abs(bt)/(math.pi/2)-1e-9))local aH=bt/bu;
-local aZ=4/3*math.tan(aH/4)for bv=0,
-bu-1 do local bw=bs+bv*aH;
-local bx=bw+aH;
-local function by(bz)return bl+b3*math.cos(bz)*ba-b4*math.sin(bz)*bb,
-bm+b3*math.cos(bz)*bb+b4*math.sin(bz)*ba end;
-local function bA(bz)return-b3*math.sin(bz)*ba-b4*math.cos(bz)*bb,
--b3*math.sin(bz)*bb+b4*math.cos(bz)*ba end;
-local bB,
-bC=by(bw)local bD,
-bE=by(bx)local bF,
-bG=bA(bw)local bH,
-bI=bA(bx)local bJ,
-bK=bD,
-bE;
-if bv==bu-1 then bJ,
-bK=at,
-au end;
-table.insert(b8, {
-    bB+aZ*bF, bC+aZ*bG, bD-aZ*bH, bE-aZ*bI, bJ, bK
-}
-
-)end;
-return b8 end;
-local function bL(aH)local bM,
-bN= {}
-
-,
-{}
-
-local bO=nil;
-local bl,
-bm,
-bP,
-bQ=0,
-0,
-0,
-0;
-local bR,
-bS,
-bT,
-bU=nil,
-nil,
-nil,
-nil;
-local function bV(at, au)if bO then table.insert(bO.pts, at)table.insert(bO.pts, au)end;
-bl,
-bm=at,
-au end;
-local function bW(b1, b2, bX, bY, bZ, b_)local c0=math.sqrt((b1-bl)^2+(b2-bm)^2)+math.sqrt((bX-b1)^2+(bY-b2)^2)+math.sqrt((bZ-bX)^2+(b_-bY)^2)local aK=math.clamp(math.ceil(c0/0.9), 3, 40)local c1,
-c2=bl,
-bm;
-for aJ=1,
-aK do local c3=aJ/aK;
-local c4=1-c3;
-local bz,
-c5,
-aN,
-aQ=c4*c4*c4,
-3*c4*c4*c3,
-3*c4*c3*c3,
-c3*c3*c3;
-bV(bz*c1+c5*b1+aN*bX+aQ*bZ, bz*c2+c5*b2+aN*bY+aQ*b_)end end;
-for I,
-c6 in ipairs(aG(aH))do local aL,
-bz=c6[1],
-c6[2]local aV=string.upper(aL)local c7=aL~=aV;
-local c8,
-c9=0,
-0;
-if c7 then c8,
-c9=bl,
-bm end;
-if aV=="M"then bO= {
-    pts= {}
-    ,
-    closed=false
-}
-
-table.insert(bM, bO)bl,
-bm=bz[1]+c8,
-bz[2]+c9;
-bP,
-bQ=bl,
-bm;
-table.insert(bO.pts, bl)table.insert(bO.pts, bm)bR=nil;
-bT=nil elseif aV=="L"then bV(bz[1]+c8, bz[2]+c9)bR=nil;
-bT=nil elseif aV=="H"then bV(bz[1]+(c7 and bl or 0), bm)bR=nil;
-bT=nil elseif aV=="V"then bV(bl, bz[1]+(c7 and bm or 0))bR=nil;
-bT=nil elseif aV=="C"then local b1,
-b2,
-bX,
-bY,
-at,
-au=bz[1]+c8,
-bz[2]+c9,
-bz[3]+c8,
-bz[4]+c9,
-bz[5]+c8,
-bz[6]+c9;
-bW(b1, b2, bX, bY, at, au)bR,
-bS,
-bT=bX,
-bY,
-nil elseif aV=="S"then local bX,
-bY,
-at,
-au=bz[1]+c8,
-bz[2]+c9,
-bz[3]+c8,
-bz[4]+c9;
-local b1,
-b2=bl,
-bm;
-if bR then b1,
-b2=2*bl-bR,
-2*bm-bS end;
-bW(b1, b2, bX, bY, at, au)bR,
-bS,
-bT=bX,
-bY,
-nil elseif aV=="Q"then local ca,
-cb,
-at,
-au=bz[1]+c8,
-bz[2]+c9,
-bz[3]+c8,
-bz[4]+c9;
-local c1,
-c2=bl,
-bm;
-bW(c1+2/3*(ca-c1), c2+2/3*(cb-c2), at+2/3*(ca-at), au+2/3*(cb-au), at, au)bT,
-bU,
-bR=ca,
-cb,
-nil elseif aV=="T"then local at,
-au=bz[1]+c8,
-bz[2]+c9;
-local ca,
-cb=bl,
-bm;
-if bT then ca,
-cb=2*bl-bT,
-2*bm-bU end;
-local c1,
-c2=bl,
-bm;
-bW(c1+2/3*(ca-c1), c2+2/3*(cb-c2), at+2/3*(ca-at), au+2/3*(cb-au), at, au)bT,
-bU,
-bR=ca,
-cb,
-nil elseif aV=="A"then local at,
-au=bz[6]+c8,
-bz[7]+c9;
-local cc=b0(bl, bm, bz[1], bz[2], bz[3], bz[4], bz[5], at, au)if#cc==0 then bV(at, au)end;
-for I,
-aP in ipairs(cc)do bW(aP[1], aP[2], aP[3], aP[4], aP[5], aP[6])end;
-bR=nil;
-bT=nil elseif aV=="Z"then if bO then bO.closed=true;
-bl,
-bm=bP,
-bQ end;
-bR=nil;
-bT=nil elseif aV=="D"then table.insert(bN, {
-    bz[1], bz[2], bz[3]
-}
-
-)end end;
-return bM,
-bN end;
-local function cd(ce)local bN= {}
-
-local cf=string.gsub(ce, "D%s*([%-%d%.]+)[%s,]+([%-%d%.]+)[%s,]+([%-%d%.]+)", function(at, au, cg)table.insert(bN, {
-    tonumber(at), tonumber(au), tonumber(cg)
-}
-
-)return""end)return cf,
-bN end;
-function aD:Compile(ce)local ch,
-ci=ce,
-nil;
-local cj=string.find(ce, "|", 1, true)if cj then ch,
-ci=string.sub(ce, 1, cj-1),
-string.sub(ce, cj+1)end;
-local cf,
-bN=cd(ch)local bM=bL(cf)local ck=nil;
-if ci then local cl,
-cm=cd(ci)ck=bL(cl)for I,
-bt in ipairs(cm)do table.insert(bN, bt)end end;
-if ck then local cn= {}
-
-for I,
-aP in ipairs(ck)do local co=aP.pts;
-local aK=#co/2;
-for aJ=1,
-aK-1 do table.insert(cn, {
-    co[aJ*2-1], co[aJ*2], co[aJ*2+1], co[aJ*2+2]
-}
-
-)end;
-if aP.closed and aK>2 then table.insert(cn, {
-    co[aK*2-1], co[aK*2], co[1], co[2]
-}
-
-)end end;
-local function cp(at, au)for I,
-cq in ipairs(cn)do local bc,
-bd=cq[3]-cq[1],
-cq[4]-cq[2]local cr=bc*bc+bd*bd;
-local c3=cr>0 and math.clamp(((at-cq[1])*bc+(au-cq[2])*bd)/cr, 0, 1)or 0;
-local cs,
-ct=cq[1]+c3*bc,
-cq[2]+c3*bd;
-if(at-cs)^2+(au-ct)^2<4.6 then return true end end;
-return false end;
-local cu= {}
-
-for I,
-aP in ipairs(bM)do local co=aP.pts;
-local aK=#co/2;
-local cv=nil;
-local function cw()if cv and#cv>=4 then table.insert(cu, {
-    pts=cv, closed=false
-}
-
-)end;
-cv=nil end;
-local aY=aP.closed and aK or aK-1;
-for aJ=1,
-aY do local cx,
-cy=co[aJ*2-1],
-co[aJ*2]local cz=aJ%aK+1;
-local cA,
-cB=co[cz*2-1],
-co[cz*2]local cC=math.sqrt((cA-cx)^2+(cB-cy)^2)local cD=math.max(1, math.ceil(cC/0.8))for aZ=0,
-cD-1 do local cE,
-bs=aZ/cD,
-(aZ+1)/cD;
-local c1,
-c2=cx+(cA-cx)*cE,
-cy+(cB-cy)*cE;
-local b1,
-b2=cx+(cA-cx)*bs,
-cy+(cB-cy)*bs;
-if cp((c1+b1)/2, (c2+b2)/2)then cw()else if not cv then cv= {
-    c1,
-    c2
-}
-
-end;
-table.insert(cv, b1)table.insert(cv, b2)end end end;
-cw()end;
-for I,
-aP in ipairs(ck)do table.insert(cu, aP)end;
-bM=cu end;
-return {
-    subs=bM,
-    dots=bN
-}
-
-end;
-function aD:Resolve(a0)local cF=aF(a0)if self.Data[cF]or self.Custom[cF]then return cF end;
-local bz=self.Alias[cF]if bz and(self.Data[bz]or self.Custom[bz])then return bz end;
-return nil end;
-function aD:Get(a0)local cF=self:Resolve(a0)if not cF then return nil end;
-local cG=self.Flat[cF]if not cG then cG=self:Compile(self.Custom[cF]or self.Data[cF])self.Flat[cF]=cG end;
-return cG,
-cF end;
-local function cH(cI, a0)local a_=string.match(cI, "%f[%w_%-]"..a0 .."%s*=%s*\"([^\"]*)\"")or string.match(cI, "%f[%w_%-]"..a0 .."%s*=%s*'([^']*)'")return a_ end;
-local function cJ(cI, cK)local function aK(a0, cL)return tonumber(cH(cI, a0))or cL end;
-if cK=="path"then return cH(cI, "d")end;
-if cK=="circle"then local bl,
-bm,
-cg=aK("cx", 0),
-aK("cy", 0),
-aK("r", 0)if cg<=0 then return nil end;
-return string.format("M%f %fA%f %f 0 1 1 %f %fA%f %f 0 1 1 %f %fZ", bl+cg, bm, cg, cg, bl-cg, bm, cg, cg, bl+cg, bm)elseif cK=="ellipse"then local bl,
-bm,
-b3,
-b4=aK("cx", 0),
-aK("cy", 0),
-aK("rx", 0),
-aK("ry", 0)if b3<=0 or b4<=0 then return nil end;
-return string.format("M%f %fA%f %f 0 1 1 %f %fA%f %f 0 1 1 %f %fZ", bl+b3, bm, b3, b4, bl-b3, bm, b3, b4, bl+b3, bm)elseif cK=="line"then return string.format("M%f %fL%f %f", aK("x1", 0), aK("y1", 0), aK("x2", 0), aK("y2", 0))elseif cK=="polyline"or cK=="polygon"then local cM=cH(cI, "points")if not cM then return nil end;
-local cN= {}
-
-for a_ in string.gmatch(cM, "[%-%+]?%d*%.?%d+")do table.insert(cN, a_)end;
-if#cN<4 then return nil end;
-local cO= {
-    "M"..cN[1].." "..cN[2]
-}
-
-for aJ=3,
-#cN-1,
-2 do table.insert(cO, "L"..cN[aJ].." "..cN[aJ+1])end;
-return table.concat(cO)..(cK=="polygon"and"Z"or"")elseif cK=="rect"then local at,
-au,
-cP,
-cQ=aK("x", 0),
-aK("y", 0),
-aK("width", 0),
-aK("height", 0)local cg=math.min(aK("rx", aK("ry", 0)), cP/2, cQ/2)if cP<=0 or cQ<=0 then return nil end;
-if cg<=0 then return string.format("M%f %fH%fV%fH%fZ", at, au, at+cP, au+cQ, at)end;
-return string.format("M%f %fH%fA%f %f 0 0 1 %f %fV%fA%f %f 0 0 1 %f %fH%fA%f %f 0 0 1 %f %fV%fA%f %f 0 0 1 %f %fZ", at+cg, au, at+cP-cg, cg, cg, at+cP, au+cg, au+cQ-cg, cg, cg, at+cP-cg, au+cQ, at+cg, cg, cg, at, au+cQ-cg, au+cg, cg, cg, at+cg, au)end;
-return nil end;
-function aD:FromSvgText(cR)local cO= {}
-
-local cS,
-cT,
-cU=0,
-0,
-24;
-local cV=string.match(cR, "viewBox%s*=%s*\"([^\"]*)\"")if cV then local cN= {}
-
-for a_ in string.gmatch(cV, "[%-%+]?%d*%.?%d+")do table.insert(cN, tonumber(a_))end;
-if#cN>=4 and cN[3]>0 then cS,
-cT,
-cU=cN[1],
-cN[2],
-cN[3]end end;
-for cI,
-cK in string.gmatch(cR, "(<%s*(%a+)[^>]*>)")do local cW=string.lower(cK)if cW=="path"or cW=="circle"or cW=="ellipse"or cW=="line"or cW=="polyline"or cW=="polygon"or cW=="rect"then local co=cJ(cI, cW)if co and co~=""then table.insert(cO, co)end end end;
-if#cO==0 then local cX=string.match(cR, "^%s*([MmLlHhVvCcSsQqTtAaZz][^<>]*)$")if cX then cO= {
-    cX
-}
-
-end end;
-if#cO==0 then return nil end;
-local cY=table.concat(cO, " ")if cU~=24 or cS~=0 or cT~=0 then local cZ=24/cU;
-local bM,
-bN=bL(cY)local aI= {}
-
-for I,
-aP in ipairs(bM)do local c_= {}
-
-for aJ=1,
-#aP.pts,
-2 do table.insert(c_, (aJ==1 and"M"or"L")..string.format("%.2f %.2f", (aP.pts[aJ]-cS)*cZ, (aP.pts[aJ+1]-cT)*cZ))end;
-if aP.closed then table.insert(c_, "Z")end;
-table.insert(aI, table.concat(c_))end;
-return table.concat(aI)end;
-return cY end;
-function aD:Register(a0, d0)if type(a0)~="string"or a0==""or type(d0)~="string"then return false end;
-local ce=d0;
-if string.find(d0, "<", 1, true)then ce=self:FromSvgText(d0)end;
-if not ce or ce==""then return false end;
-local cF=aF(a0)self.Custom[cF]=ce;
-self.Flat[cF]=nil;
-self.Rev=(self.Rev or 0)+1;
-return true end;
-function aD:List()local aI= {}
-
-local d1= {}
-
-for aZ in pairs(self.Data)do d1[aZ]=true;
-table.insert(aI, aZ)end;
-for aZ in pairs(self.Custom)do if not d1[aZ]then table.insert(aI, aZ)end end;
-table.sort(aI)return aI end;
-function aD:Draw(a2, cG, ax, a7, d2)local aZ=ax/24;
-local c3=d2 or math.max(1.75, 2.05*aZ)local d3= {}
-
-local function d4(b1, b2, bX, bY)local bc,
-bd=(bX-b1)*aZ,
-(bY-b2)*aZ;
-local cC=math.sqrt(bc*bc+bd*bd)if cC<0.02 then return end;
-local d5=Instance.new("Frame")d5.AnchorPoint=Vector2.new(0.5, 0.5)d5.BackgroundColor3=a7;
-d5.BorderSizePixel=0;
-d5.Position=UDim2.new(0, (b1+bX)/2*aZ, 0, (b2+bY)/2*aZ)d5.Size=UDim2.new(0, cC+c3, 0, c3)d5.Rotation=math.deg(math.atan2(bd, bc))d5.Name="S"local aN=Instance.new("UICorner")aN.CornerRadius=UDim.new(0.5, 0)aN.Parent=d5;
-d5.Parent=a2;
-table.insert(d3, d5)end;
-for I,
-aP in ipairs(cG.subs)do local co=aP.pts;
-local aK=#co/2;
-if aK==1 then d4(co[1], co[2], co[1], co[2]+0.001)else for aJ=1,
-aK-1 do d4(co[aJ*2-1], co[aJ*2], co[aJ*2+1], co[aJ*2+2])end;
-if aP.closed and aK>2 then d4(co[aK*2-1], co[aK*2], co[1], co[2])end end end;
-for I,
-bt in ipairs(cG.dots)do local d6=math.max(bt[3]*2*aZ, c3)local d5=Instance.new("Frame")d5.AnchorPoint=Vector2.new(0.5, 0.5)d5.BackgroundColor3=a7;
-d5.BorderSizePixel=0;
-d5.Position=UDim2.new(0, bt[1]*aZ, 0, bt[2]*aZ)d5.Size=UDim2.new(0, d6, 0, d6)d5.Name="D"local aN=Instance.new("UICorner")aN.CornerRadius=UDim.new(0.5, 0)aN.Parent=d5;
-d5.Parent=a2;
-table.insert(d3, d5)end;
-return d3 end;
-local d7= {}
-
-local d8= {}
-
-local d9="VeloriaHub/Cache"local da= {}
-
-local function db(aR, dc)local cQ=dc or 2166136261;
-for aJ=1,
-#aR do cQ=bit32.bxor(cQ, string.byte(aR, aJ))cQ=(cQ*403+bit32.lshift(cQ, 24))%4294967296 end;
-return cQ end;
-local function dd(aR)return string.format("%08x%08x", db(aR), db(aR, 305419896))end;
-_.HashHex=dd;
-local function de(df)local dg=syn and syn.request or http and http.request or request or http_request;
-if dg then local aX,
-cg=pcall(dg, {
-    Url=df, Method="GET", Headers= {
-        ["User-Agent"]="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36", ["Accept"]="image*"
-    }
-}
-
-)if aX and type(cg)=="table"then local dh=cg.StatusCode or cg.status_code;
-if(dh==nil or dh>=200 and dh<300)and type(cg.Body)=="string"and#cg.Body>0 then return cg.Body end end end;
-local aX,
-di=pcall(function()return game:HttpGet(df)end)if aX and type(di)=="string"and#di>0 then return di end;
-return nil end;
-local function dj(di)local c5=string.sub(di, 1, 12)if string.sub(c5, 1, 4)=="\137PNG"then return"png"end;
-if string.sub(c5, 1, 3)=="\255\216\255"then return"jpg"end;
-if string.sub(c5, 1, 4)=="RIFF"and string.sub(c5, 9, 12)=="WEBP"then return"webp"end;
-if string.sub(c5, 1, 2)=="BM"then return"bmp"end;
-if string.sub(c5, 1, 3)=="GIF"then return"gif"end;
-return nil end;
-local function dk(aP)aP=string.gsub(aP, "&amp;", "&")aP=string.gsub(aP, "&#38;", "&")aP=string.gsub(aP, "&quot;", "\"")aP=string.gsub(aP, "\\u0026", "&")aP=string.gsub(aP, "\\/", "/")return aP end;
-local function dl(dm, ch)local dn= {
-    "<meta[^>]-property%s*=%s*[\"']og:image[\"'][^>]-content%s*=%s*[\"']([^\"']+)[\"']",
-    "<meta[^>]-content%s*=%s*[\"']([^\"']+)[\"'][^>]-property%s*=%s*[\"']og:image[\"']",
-    "<meta[^>]-name%s*=%s*[\"']twitter:image[\"'][^>]-content%s*=%s*[\"']([^\"']+)[\"']",
-    "<meta[^>]-content%s*=%s*[\"']([^\"']+)[\"'][^>]-name%s*=%s*[\"']twitter:image[\"']",
-    "<link[^>]-rel%s*=%s*[\"']image_src[\"'][^>]-href%s*=%s*[\"']([^\"']+)[\"']"
-}
-
-for I,
-co in ipairs(dn)do local c4=string.match(dm, co)if c4 then c4=dk(c4)if string.sub(c4, 1, 2)=="//"then c4="https:"..c4 end;
-if string.sub(c4, 1, 4)=="http"then return c4 end end end;
-return nil end;
-local function dp(df)df=string.gsub(df, "^%s+", "")df=string.gsub(df, "%s+$", "")if string.sub(df, 1, 2)=="//"then df="https:"..df end;
-local dq=string.match(df, "^https?://([^/%?#]+)")if not dq then return df end;
-dq=string.lower(dq)if dq=="www.dropbox.com"or dq=="dropbox.com"then local dr,
-ds=string.match(df, "^https?://[^/]+(/[^%?#]*)%??([^#]*)")ds=ds or""ds=string.gsub(ds, "dl=%d", "")ds=string.gsub(ds, "raw=%d", "")ds=string.gsub(ds, "&&+", "&")ds=string.gsub(ds, "^&", "")ds=string.gsub(ds, "&$", "")return"https://www.dropbox.com"..dr.."?"..(ds~=""and ds.."&"or"").."raw=1"end;
-if dq=="drive.google.com"then local dt=string.match(df, "/file/d/([%w%-_]+)")or string.match(df, "[%?&]id=([%w%-_]+)")if dt then return"https://drive.google.com/uc?export=download&id="..dt end end;
-if dq=="imgur.com"or dq=="www.imgur.com"then local dt=string.match(df, "imgur%.com/([%w]+)$")or string.match(df, "imgur%.com/[%w]+/([%w]+)$")if dt and not string.find(df, "/a/", 1, true)then return"https://i.imgur.com/"..dt..".png"end end;
-if dq=="github.com"then local du,
-dv,
-dw=string.match(df, "github%.com/([^/]+)/([^/]+)/blob/(.+)$")if du then return"https://raw.githubusercontent.com/"..du.."/"..dv.."/"..dw end end;
-return df end;
-local function dx(dr)local dy=getcustomasset or getsynasset;
-if not dy then return nil end;
-local aX,
-dt=pcall(dy, dr)if aX and type(dt)=="string"and dt~=""then return dt end;
-return nil end;
-local dz=nil;
-local function dA(aR)if not dz then dz= {}
-
-for aJ=0,
-255 do local aN=aJ;
-for I=1,
-8 do if bit32.band(aN, 1)==1 then aN=bit32.bxor(bit32.rshift(aN, 1), 3988292384)else aN=bit32.rshift(aN, 1)end end;
-dz[aJ]=aN end end;
-local aN=4294967295;
-local dB=dz;
-local dC=string.byte;
-for aJ=1,
-#aR do aN=bit32.bxor(dB[bit32.band(bit32.bxor(aN, dC(aR, aJ)), 255)], bit32.rshift(aN, 8))end;
-return bit32.bxor(aN, 4294967295)end;
-local function dD(aR)local bz,
-c5=1,
-0;
-local dC=string.byte;
-for aJ=1,
-#aR do bz=(bz+dC(aR, aJ))%65521;
-c5=(c5+bz)%65521 end;
-return c5*65536+bz end;
-local function dE(cK, ce)return string.pack(">I4", #ce)..cK..ce..string.pack(">I4", dA(cK..ce))end;
-local function dF(cP, cQ, dG)local dH=table.concat(dG)local cO= {
-    "\120\1"
-}
-
-local aw,
-dI=1,
-#dH;
-while aw<=dI do local cC=math.min(65535, dI-aw+1)local dJ=aw+cC>dI and 1 or 0;
-table.insert(cO, string.pack("<I1I2I2", dJ, cC, 65535-cC))table.insert(cO, string.sub(dH, aw, aw+cC-1))aw=aw+cC end;
-table.insert(cO, string.pack(">I4", dD(dH)))return"\137PNG\13\10\26\10"..dE("IHDR", string.pack(">I4I4I1I1I1I1I1", cP, cQ, 8, 6, 0, 0, 0))..dE("IDAT", table.concat(cO))..dE("IEND", "")end;
- 
-local function e5(df)if d7[df]then return d7[df]end;
-if not(writefile and isfile and readfile)then return nil end;
-local e6=dd(df)if makefolder and isfolder then pcall(function()if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
-if not isfolder(d9)then makefolder(d9)end end)end;
-for I,
-e7 in ipairs( {
-    "png", "jpg", "webp", "bmp"
-}
-
-)do local co=d9 .."/"..e6 .."."..e7;
-local aX,
-e8=pcall(isfile, co)if aX and e8 then local dt=dx(co)if dt then d7[df]=dt;
-return dt end end end;
-local e9=dp(df)local di;
-for I=1,
-3 do di=de(e9)if not di then return nil end;
-local cK=dj(di)if cK then if cK=="gif"then return nil end;
-local co=d9 .."/"..e6 .."."..cK;
-if not pcall(writefile, co, di)then return nil end;
-local dt=dx(co)if dt then d7[df]=dt end;
-return dt end;
-local ea=dl(di, e9)if not ea or ea==e9 then return nil end;
-e9=dp(ea)end;
-return nil end;
-local function eb(aP)return string.sub(aP, 1, 13)=="rbxassetid://"or string.sub(aP, 1, 12)=="rbxasset://"end;
-function _:SetImage(ec, d0, ed)ed=ed or {}
-
-if not ec then return false end;
-if d0==nil or d0==""or d0==false then return false end;
-if type(d0)=="number"then d0="rbxassetid://"..tostring(math.floor(d0))end;
-d0=tostring(d0)if string.match(d0, "^%d+$")then d0="rbxassetid://"..d0 end;
-if eb(d0)or string.sub(d0, 1, 17)=="rbxthumb://type="or string.sub(d0, 1, 6)=="rbxgam"then pcall(function()ec.Image=d0 end)if ed.OnLoad then pcall(ed.OnLoad, d0)end;
-return true end;
-if string.sub(d0, 1, 4)~="http"then local aX=pcall(function()ec.Image=d0 end)return aX end;
-if d7[d0]then pcall(function()ec.Image=d7[d0]end)if ed.OnLoad then pcall(ed.OnLoad, d7[d0])end;
-return true end;
-local ee=(da[ec]or 0)+1;
-da[ec]=ee;
-local ef=d8[d0]local function eg(dt)if da[ec]~=ee then return end;
-if dt and ec.Parent then pcall(function()ec.Image=dt end)if ed.OnLoad then pcall(ed.OnLoad, dt)end elseif ed.OnFail then pcall(ed.OnFail, d0)end end;
-if ef then table.insert(ef, eg)return true end;
-d8[d0]= {
-    eg
-}
-
-task.spawn(function()local aX, dt=pcall(e5, d0)if not aX then dt=nil end;
-local eh=d8[d0]or {}
-
-d8[d0]=nil;
-for I, dy in ipairs(eh)do pcall(dy, dt)end end)return true end;
-function _:ClearImageCache()d7= {}
-
-if listfiles and delfile then pcall(function()for I, co in ipairs(listfiles(d9))do pcall(delfile, co)end end)end end;
- 
-local VLHRemoteIcons = {}
-local VLHIconURL = "https://raw.githubusercontent.com/RexzVeloria/VLHLIB/refs/heads/main/icon.json"
-local VLHIconStatus = {loaded=false, count=0, error="Not loaded"}
-local function VLHValue(v)
-    if type(v)=="number" then return tostring(math.floor(v)) end
-    if type(v)=="string" and v~="" then return v end
+function Features.NameMatches(name)
+    local text = tostring(State.TargetNames or "")
+    if text:match("^%s*$") then
+        return true
+    end
+    name = string.lower(tostring(name))
+    for word in text:gmatch("[^,;]+") do
+        local token = word:match("^%s*(.-)%s*$"):lower()
+        if token ~= "" and name:find(token, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+function Features.RaritySelected(selected, animalName)
+    local _, rarity = getAnimalInfo(animalName)
+    for _, value in ipairs(Features.NormalizeESPRarities(selected)) do
+        if value == rarity then
+            return true
+        end
+    end
+    return false
+end
+function Features.ActiveTargetPriority()
+    if State.AutoKaitun then
+        return State.KaitunPriority
+    end
+    if State.TargetFilter then
+        return State.TargetPriority
+    end
     return nil
 end
-local function VLHCandidates(def)
-    local list={}
-    if type(def)=="string" then
-        if string.match(def,"^https?://") or string.match(def,"^rbxassetid://") or string.match(def,"^%d+$") then
-            table.insert(list,{kind="image",value=def})
-        else table.insert(list,{kind="svg",value=def}) end
-    elseif type(def)=="table" then
-        local svg=VLHValue(def.svg or def.SVG or def.path)
-        local asset=VLHValue(def.assetId or def.asset_id or def.asset or def.AssetId)
-        local url=VLHValue(def.url or def.link or def.URL)
-        if svg then table.insert(list,{kind="svg",value=svg}) end
-        if asset then table.insert(list,{kind="image",value=asset}) end
-        if url then table.insert(list,{kind="image",value=url}) end
+function Features.TargetAllowed(name, position)
+    if State.AutoKaitun and not Features.RaritySelected(State.KaitunRarities, name) then
+        return false
     end
-    return list
-end
-local function VLHResolveSvg(value)
-    if string.match(value,"^https?://") then value=de(value)
-    elseif string.match(string.lower(value),"%.svg$") and readfile then
-        local ok, text=pcall(readfile,value);value=ok and text or nil
+    if not State.TargetFilter then
+        return true
     end
-    if type(value)~="string" or value=="" then return nil end
-    if string.sub(value,1,4)=="svg:" then value=string.sub(value,5) end
-    local ok, path=pcall(function()
-        if string.find(value,"<",1,true) then return aD:FromSvgText(value) end
-        return value
-    end)
-    if not ok or type(path)~="string" or path=="" then return nil end
-    local valid, geometry=pcall(function() return aD:Compile(path) end)
-    if not valid or type(geometry)~="table" or (#(geometry.subs or {})==0 and #(geometry.dots or {})==0) then return nil end
-    return "svg:"..path
+    if not Features.RaritySelected(State.TargetRarities, name) then
+        return false
+    end
+    if not Features.NameMatches(name) then
+        return false
+    end
+    -- Stage-specific selection still passes through the existing range checks.
+    local wanted = tonumber(State.TargetStage)
+    if wanted and position then
+        local stages = workspace:FindFirstChild("Stages")
+        for _, stage in ipairs(stages and stages:GetChildren() or {}) do
+            if tonumber(stage:GetAttribute("StageIndex")) == wanted then
+                local first, last = stage:GetAttribute("StartZ"), stage:GetAttribute("EndZ")
+                return type(first) == "number"
+                    and type(last) == "number"
+                    and position.Z >= first
+                    and position.Z < last
+            end
+        end
+        return false
+    end
+    return true
 end
-local function VLHMakeRemoteIcon(parent, definition, options, name)
-    local candidates=VLHCandidates(definition)
-     
-    if aD:Resolve(name) then table.insert(candidates,{kind="builtin",value=name}) end
-    local frame=Instance.new("Frame")
-    frame.BackgroundTransparency=1;frame.BorderSizePixel=0
-    frame.Name=options.Name or "Icon"
-    frame.Size=options.Size or UDim2.new(0,16,0,16)
-    for key,value in pairs(options) do
-        if key~="Color" and key~="Thickness" and key~="Size" and key~="Tint" and key~="OnFail" then
-            pcall(function() frame[key]=value end)
+function Features.SellAllowed(pet)
+    if State.AutoFrostRoll and tostring(pet.Id) == tostring(State.FrostPetId) then
+        return false -- Do not sell the pet selected for event mutation rolls.
+    end
+    if pet.Equipped or pet.NoSell then
+        return false
+    end
+    if State.ProtectMutations and pet.Mutation and pet.Mutation ~= "" and pet.Mutation ~= "None" then
+        return false
+    end
+    if State.ProtectRarePets then
+        local _, tier = getAnimalInfo(tostring(pet.Animal or pet.Name or ""))
+        -- Unknown rarity is protected, never assumed common.
+        if tier == "?" or Features.TierRank(tier) == 0 then
+            return false
+        end
+        if Features.TierRank(tier) >= Features.TierRank(State.ProtectTier) then
+            return false
         end
     end
-    frame.Parent=parent
-    local current, destroyed, currentColor, transparency=nil,false,options.Color,nil
-    local handle={Instance=frame,Kind="remote"}
-    function handle.SetColor(color, animate)
-        currentColor=color
-        if current then current.SetColor(color,animate) end
+    return true
+end
+
+local cachedQuestJson
+local cachedQuestData
+
+-- 6. Quests, index collection, and stage discovery
+local function getDailyQuests()
+    local dailyQuests = getPlayerAttribute("DailyQuests")
+
+    if type(dailyQuests) ~= "string" or dailyQuests == "" then
+        return nil
     end
-    function handle.SetTransparency(value)
-        transparency=value
-        if current then current.SetTransparency(value) end
+
+    if dailyQuests ~= cachedQuestJson then
+        cachedQuestData = nil
+        cachedQuestJson = dailyQuests
+        local ok12, result8 = pcall(function()
+            return httpService:JSONDecode(dailyQuests)
+        end)
+
+        if ok12 and type(result8) == "table" and type(result8.Slots) == "table" then
+            cachedQuestData = result8
+        end
+
+        appendLog("Quest: %s", string.sub(dailyQuests, 1, 900))
     end
-    function handle.Destroy()
-        destroyed=true
-        if current then current.Destroy();current=nil end
-        frame:Destroy()
+
+    return cachedQuestData
+end
+
+local function isQuestComplete(quest)
+    return (tonumber(quest.Got) or 0) >= (tonumber(quest.Goal) or math.huge)
+end
+
+local function getLoadedStages()
+    local stages2 = workspace:FindFirstChild("Stages")
+    local loadedStages = {}
+    local iterateStages = ipairs
+
+    for _, stageModel in iterateStages(stages2 and stages2:GetChildren() or {}) do
+        local startZ2 = stageModel:GetAttribute("StartZ")
+        local endZ2 = stageModel:GetAttribute("EndZ")
+
+        if type(startZ2) == "number" and type(endZ2) == "number" then
+            loadedStages[#loadedStages + 1] = {
+                name = stageModel:GetAttribute("StageName"),
+                i = tonumber(stageModel:GetAttribute("StageIndex")) or 0,
+                from = startZ2,
+                to = endZ2,
+            }
+        end
     end
-    local function adopt(graphic)
-        if destroyed then graphic.Destroy();return end
-        if current then current.Destroy() end
-        current=graphic
-        if currentColor then current.SetColor(currentColor,false) end
-        if transparency~=nil then current.SetTransparency(transparency) end
+
+    return loadedStages
+end
+
+local function matchesQuestTarget(all, key7, z)
+    if all.Id == "Target" then
+        return key7 == all.Animal
+    elseif all.Id == "Index" then
+        if not all.names[key7] then
+            return false
+        end
+
+        local any = all.any or all.mystery[key7] or z >= all.stage.from and z < all.stage.to
+        return any
+    elseif all.Id == "Kinds" then
+        local iterateSeenKinds = ipairs
+
+        for _, seenKindName in iterateSeenKinds(type(all.Seen) == "table" and all.Seen or {}) do
+            if seenKindName == key7 then
+                return false
+            end
+        end
+
+        local i2
+        local i3
+
+        for _, value7 in ipairs(getLoadedStages()) do
+            if value7.name == all.Stage then
+                i2 = value7.i
+            end
+
+            if z >= value7.from and z < value7.to then
+                i3 = value7.i
+            end
+        end
+
+        return i2 ~= nil and i3 ~= nil and i3 >= i2
     end
-    task.spawn(function()
-        for candidateIndex,candidate in ipairs(candidates) do
-            if destroyed then return end
-            local value=candidate.value
-            if candidate.kind=="svg" then value=VLHResolveSvg(value) end
-            if value then
-                 
-                if candidate.kind=="builtin" then
-                    local ok,path=pcall(function() return aD.Custom[aD:Resolve(value)] or aD.Data[aD:Resolve(value)] end)
-                    value=ok and path and ("svg:"..path) or nil
-                end
-                if value then
-                    local pixelSize=(options.Size and options.Size.X.Offset>0) and options.Size.X.Offset or 16
-                    local opts={Size=UDim2.new(0,pixelSize,0,pixelSize),Color=options.Color,Thickness=options.Thickness,Tint=options.Tint}
-                    local ok,graphic=pcall(function() return _:MakeIcon(frame,value,opts) end)
-                    if ok and graphic then
-                        graphic.Instance.Size=UDim2.new(1,0,1,0)
-                        if candidate.kind=="svg" or candidate.kind=="builtin" then
-                            adopt(graphic);return
-                        end
-                         
-                         
-                        local img=graphic.Image
-                        local deadline=os.clock()+12
-                        while not destroyed and img and img.Image=="" and os.clock()<deadline do task.wait(0.1) end
-                        local loaded=false
-                        if not destroyed and img and img.Image~="" then
-                            local fetchFinished=false
-                            task.spawn(function()
-                                local worked=pcall(function()
-                                    game:GetService("ContentProvider"):PreloadAsync({img},function(_,status)
-                                        if status==Enum.AssetFetchStatus.Success then loaded=true end
-                                    end)
-                                end)
-                                fetchFinished=true
-                            end)
-                            while not destroyed and not fetchFinished and os.clock()<deadline do task.wait(0.1) end
-                            if not fetchFinished then loaded=false end
-                        end
-                        if not destroyed and loaded then adopt(graphic);return end
-                        graphic.Destroy()
+
+    if all.Id == "Tier" then
+        local eggs2 = Modules.Eggs
+
+        local tierRank = eggs2
+        tierRank = eggs2 and eggs2.TierRank and eggs2.TierRank[all.Tier]
+
+        return tierRank ~= nil and getAnimalInfo(key7) >= tierRank
+    end
+
+    return true
+end
+
+local targetedQuestTypes = { Target = 1, Kinds = 2, Tier = 3 }
+
+local questPriorities = {
+    Target = 1,
+    Kinds = 2,
+    Tier = 3,
+    Train = 4,
+    Snipe = 5,
+    Silver = 5,
+    Gold = 5,
+    Large = 5,
+    Huge = 5,
+    BigMutated = 5,
+}
+
+local function selectDailyQuest(trainingOnly)
+    local autoQuest = State.AutoQuest and getNumericAttribute("ReachStage") >= 5 and getDailyQuests()
+
+    if not autoQuest then
+        return nil
+    end
+
+    local selectedQuest
+    local selectedQuestPriority
+
+    for _, value8 in pairs(autoQuest.Slots) do
+        local candidateQuestPriority = type(value8) == "table"
+            and not isQuestComplete(value8)
+            and (not trainingOnly or value8.Id == "Train")
+            and questPriorities[value8.Id]
+
+        if
+            candidateQuestPriority
+            and (not selectedQuestPriority or candidateQuestPriority < selectedQuestPriority)
+        then
+            selectedQuestPriority = candidateQuestPriority
+            selectedQuest = value8
+        end
+    end
+
+    return selectedQuest
+end
+
+local indexRetryAt = {}
+local completedIndexNames = {}
+local cachedIndexTarget
+local indexLastScannedAt
+local indexLastUnlockedJson
+local indexLastReachEdge
+
+local function getMissingIndexTarget()
+    local animalIndex = Modules.AnimalIndex
+
+    if not State.AutoCollectIndex or not animalIndex then
+        return nil
+    end
+
+    local lowest2 = getReachableStage()
+    local unlockedAnimalsJson = tostring(getPlayerAttribute(animalIndex.Attribute or "UnlockedAnimals") or "")
+    local lastIndexScan = indexLastScannedAt
+    local canReuseIndexCache = lastIndexScan
+
+    if lastIndexScan then
+        local indexCacheFresh = unlockedAnimalsJson == indexLastUnlockedJson
+            and lowest2 == indexLastReachEdge
+            and os.clock() - indexLastScannedAt < 5
+        canReuseIndexCache = indexCacheFresh
+    end
+
+    if canReuseIndexCache then
+        return cachedIndexTarget
+    end
+
+    local now3 = os.clock()
+    cachedIndexTarget = nil
+    indexLastReachEdge = lowest2
+    indexLastUnlockedJson = unlockedAnimalsJson
+    indexLastScannedAt = now3
+
+    if not lowest2 then
+        return nil
+    end
+
+    local seen3 = {}
+
+    for match in string.gmatch(unlockedAnimalsJson, "[^,]+") do
+        seen3[match] = true
+    end
+
+    local stageByName = {}
+
+    for _, value9 in ipairs(getLoadedStages()) do
+        if value9.name then
+            stageByName[value9.name] = value9
+        end
+    end
+
+    local ok13, stages3 = pcall(animalIndex.stages)
+
+    if not ok13 or type(stages3) ~= "table" then
+        if not State.indexErr then
+            State.indexErr = true
+            appendLog("Collect Index: could not read the list (%s)", tostring(stages3))
+        end
+
+        return nil
+    end
+
+    local missingCount = 0
+    local nextIndexTarget
+    local mystery = {}
+    local names = {}
+
+    for _, value10 in pairs(stages3) do
+        local indexStage = stageByName[value10.Name]
+        local isMysteryTier = value10.Name == (animalIndex.MysteryTier or "Mystery")
+
+        local indexStageReachable = type(value10.Animals) == "table"
+            and (
+                isMysteryTier
+                or indexStage and lowest2 - TIMING.RangeMargin > indexStage.from + TIMING.LaneOffset
+            )
+
+        if indexStageReachable then
+            local count2 = 0
+
+            for _, value11 in pairs(value10.Animals) do
+                local name = value11.name
+
+                if name and not seen3[name] and not completedIndexNames[name] then
+                    names[name] = true
+
+                    if isMysteryTier then
+                        mystery[name] = true
                     end
+
+                    count2 = count2 + 1
+                end
+            end
+
+            if not isMysteryTier and count2 > 0 then
+                if not nextIndexTarget or indexStage.i < nextIndexTarget.i then
+                    missingCount = count2
+                    nextIndexTarget = indexStage
                 end
             end
         end
-        if not destroyed and options.OnFail then pcall(options.OnFail,name) end
-    end)
-    return handle
-end
-function _:MakeIcon(a2, d0, a1)if d0==nil or d0==""or d0==false then return nil end;
- 
- 
-if type(d0)=="string" and string.match(string.lower(d0),"^https?://") then return nil end;
-if type(d0)=="string" and VLHRemoteIcons[aF(d0)] then
-    return VLHMakeRemoteIcon(a2,VLHRemoteIcons[aF(d0)],a1 or {},d0)
-end;
-a1=a1 or {}
-
-local ax=16;
-if typeof(a1.Size)=="UDim2"then ax=a1.Size.X.Offset>0 and a1.Size.X.Offset or 16 end;
-local a7=a1.Color or Z.Sub;
-local d2=a1.Thickness;
-local cG;
-local ei=false;
-if type(d0)=="string"then if string.sub(d0, 1, 4)=="svg:"then local cR=string.sub(d0, 5)local ce=string.find(cR, "<", 1, true)and aD:FromSvgText(cR)or cR;
-if ce and ce~=""then cG=aD:Compile(ce)end elseif string.find(d0, "<svg", 1, true)then local ce=aD:FromSvgText(d0)if ce then cG=aD:Compile(ce)end elseif string.sub(d0, 1, 4)~="http"and not string.find(d0, "://", 1, true)and not string.match(d0, "^%d+$")then cG=aD:Get(d0)ei=true end end;
-if ei and not cG then return nil end;
-local ej=Instance.new("Frame")ej.BackgroundTransparency=1;
-ej.BorderSizePixel=0;
-ej.Name=a1.Name or"Icon"ej.Size=UDim2.new(0, ax, 0, ax)for aZ,
-a_ in pairs(a1)do if aZ~="Color"and aZ~="Thickness"and aZ~="Size"and aZ~="Tint"then pcall(function()ej[aZ]=a_ end)end end;
-local ek= {
-    Instance=ej,
-    Kind="svg"
-}
-
-local el,
-em=false,
-nil;
- 
- 
-
-if cG and el and em then local en=Instance.new("ImageLabel")en.BackgroundTransparency=1;
-en.BorderSizePixel=0;
-en.Image=em;
-en.ImageColor3=a7;
-en.ScaleType=Enum.ScaleType.Stretch;
-en.Size=UDim2.new(27/24, 0, 27/24, 0)en.Position=UDim2.new(-1.5/24, 0, -1.5/24, 0)en.Name="Vector"en.Parent=ej;
-function ek.SetColor(aN, eo)if eo then _:Tween(en, 0.15, {
-    ImageColor3=aN
-}
-
-)else en.ImageColor3=aN end end;
-function ek.SetTransparency(c3)en.ImageTransparency=c3 end elseif cG then local d3=aD:Draw(ej, cG, ax, a7, d2)local ep=Instance.new("Frame")ep.Visible=false;
-ep.BackgroundColor3=a7;
-ep.Size=UDim2.new(0, 0, 0, 0)ep.Name="Driver"ep.Parent=ej;
-ep:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()local aN=ep.BackgroundColor3;
-for I, d5 in ipairs(d3)do d5.BackgroundColor3=aN end end)function ek.SetColor(aN, eo)if eo then _:Tween(ep, 0.15, {
-    BackgroundColor3=aN
-}
-
-)else ep.BackgroundColor3=aN end end;
-function ek.SetTransparency(c3)for I,
-d5 in ipairs(d3)do d5.BackgroundTransparency=c3 end end else ek.Kind="image"local en=Instance.new("ImageLabel")en.BackgroundTransparency=1;
-en.BorderSizePixel=0;
-en.Size=UDim2.new(1, 0, 1, 0)en.ScaleType=Enum.ScaleType.Fit;
-en.Name="Img"en.Parent=ej;
-_:SetImage(en, d0, {
-    OnFail=a1.OnFail
-}
-
-)ek.Image=en;
-function ek.SetColor(aN, eo)if a1.Tint then en.ImageColor3=aN end end;
-function ek.SetTransparency(c3)en.ImageTransparency=c3 end end;
-ej.Parent=a2;
-function ek.Destroy()if ej then ej:Destroy()end end;
-return ek end;
-function _:Graphic(a2, d0, a1)local ek=_:MakeIcon(a2, d0, a1)return ek end;
-local eq= {}
-function eq:GetFolderMigrationStatus()
-    local copy={} for k,v in pairs(VLHFolderMigration) do copy[k]=v end return copy
-end
-
-eq.Brand="Veloria Hub"
-eq.Prefix="VLH"
-eq.Logo="rbxassetid://117785011367332"
-eq.DiscordURL="https://discord.gg/GrWpVXbWfj"
-function eq:SetFontMode(mode) return _:SetFontMode(mode) end
-function eq:GetFontMode() return _:GetFontMode() end
-eq.VLHSetFontMode=eq.SetFontMode
-eq.VLHGetFontMode=eq.GetFontMode
-eq.Unloaded=false;
-local er,
-es,
-et=nil,
-nil,
-0;
-local eu=240;
-local function ev()if er and er.Parent then return end;
-er=_:Create("ScreenGui", {
-    Name="VLHNotify", ZIndexBehavior=Enum.ZIndexBehavior.Sibling, ResetOnSpawn=false, DisplayOrder=1000
-}
-
-, _:GetGuiParent())es=_:Create("Frame", {
-    AnchorPoint=Vector2.new(1, 0), BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(1, -12, 0, 12), Size=UDim2.new(0, eu, 1, -24), Name="NotifContainer"
-}
-
-, er)_:Create("UIListLayout", {
-    SortOrder=Enum.SortOrder.LayoutOrder, VerticalAlignment=Enum.VerticalAlignment.Top, HorizontalAlignment=Enum.HorizontalAlignment.Right, Padding=UDim.new(0, 6)
-}
-
-, es)end;
-function eq:SetNotification(ew)if type(ew)=="string"then ew= {
-    Content=ew
-}
-
-end;
-ew=ew or {}
-
-ev()local cR=tostring(ew.Content or ew[1]or"")local ex=ew.Title;
-local ey=string.lower(tostring(ew.Type or""))local ez= {
-    success="check-circle",
-    error="x-circle",
-    warning="alert-triangle",
-    info="info"
-}
-
-local eA=ew.Icon or ez[ey]if ez[ey]and not ex then ex=string.upper(string.sub(ey, 1, 1))..string.sub(ey, 2)end;
-local eB=ey=="error"and Z.Red or Z.White;
-local eC=tonumber(ew.Delay or ew[6])or 3;
-local eD=tonumber(ew.Time or ew[5])or 0.25;
-et=et+1;
-local eE,
-eF=false,
-nil;
-local eG= {}
-
-local eH=eA and 36 or 14;
-local eI=g:GetTextSize(cR, 11, _.FontMode=="Minecraft" and Enum.Font.Arcade or Enum.Font.GothamBold, Vector2.new(eu-eH-12, 1000))local eJ=ex and 22 or 8;
-local eK=math.max(eJ+eI.Y+14, 32)local eL=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=et, Size=UDim2.new(1, 0, 0, eK), Name="NotifSlot"
-}
-
-, es)local ah=_:Create("Frame", {
-    BackgroundColor3=Color3.fromRGB(18, 18, 18), BackgroundTransparency=0.04, BorderSizePixel=0, Position=UDim2.new(1, eu+20, 0, 0), Size=UDim2.new(1, 0, 1, 0), Name="Card", ClipsDescendants=true
-}
-
-, eL)_:Corner(ah, 8)local eM=_:Stroke(ah, Z.White, 0.4, 1)_:AddGradient(eM, 0, _.GradientBorder)local eN=_:Create("Frame", {
-    BackgroundColor3=eB, BorderSizePixel=0, Size=UDim2.new(0, 3, 1, 0), Name="Accent"
-}
-
-, ah)_:AddGradient(eN, 90)if eA then _:MakeIcon(ah, eA, {
-    Size=UDim2.new(0, 18, 0, 18), Position=UDim2.new(0, 14, 0, ex and 4 or 7), Color=eB, Name="NotifIcon"
-}
-
-)end;
-if ex then _:Label(ah, {
-    Text=tostring(ex), TextColor3=eB, TextSize=11, Position=UDim2.new(0, eH, 0, 7), Size=UDim2.new(1, -(eH+10), 0, 13), Name="Title"
-}
-
-)end;
-_:Label(ah, {
-    Font=Enum.Font.GothamMedium, Text=cR, TextColor3=ex and Z.Sub or Z.Text, TextSize=11, TextWrapped=true, TextYAlignment=Enum.TextYAlignment.Top, Position=UDim2.new(0, eH, 0, eJ), Size=UDim2.new(1, -(eH+10), 0, eI.Y+2), Name="Label"
-}
-
-)local eO=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, Position=UDim2.new(0, 12, 1, -4), Size=UDim2.new(1, -20, 0, 2), Name="BarTrack"
-}
-
-, ah)_:Round(eO)local cj=_:Create("Frame", {
-    BackgroundColor3=eB, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="Bar"
-}
-
-, eO)_:Round(cj)_:AddGradient(cj, 0)_:Tween(ah, eD, {
-    Position=UDim2.new(0, 0, 0, 0)
-}
-
-)task.spawn(function()eF=c:Create(cj, TweenInfo.new(eC, Enum.EasingStyle.Linear), {
-    Size=UDim2.new(0, 0, 1, 0)
-}
-
-)eF:Play()eF.Completed:Connect(function(eP)if eP==Enum.PlaybackState.Completed and not eE then eG:Close()end end)end)local function eQ()if eE then return end;
-eE=true;
-if eF then pcall(function()eF:Cancel()end)end;
-local aI=_:Tween(ah, eD, {
-    Position=UDim2.new(1, eu+20, 0, 0)
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)aI.Completed:Wait()if eL and eL.Parent then local eR=_:Tween(eL, 0.15, {
-    Size=UDim2.new(1, 0, 0, 0)
-}
-
-)eR.Completed:Wait()if eL and eL.Parent then eL:Destroy()end end end;
-function eG:Close()task.spawn(eQ)end;
-return eG end;
- 
-function eq:CustomNotify(config)
-    if type(config)=="string" then config={Content=config} end
-    config=type(config)=="table" and config or {}
-    ev()
-    local viewport=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-    local maxWidth=viewport and math.max(100,viewport.X-24) or 600
-    local maxHeight=viewport and math.max(100,viewport.Y-24) or 700
-     
-    local requestedWidth=tonumber(config.Width) or eu
-    local requestedHeight=tonumber(config.Height)
-    if typeof(config.Size)=="UDim2" then
-        requestedWidth=config.Size.X.Offset>0 and config.Size.X.Offset or requestedWidth
-        requestedHeight=config.Size.Y.Offset>0 and config.Size.Y.Offset or requestedHeight
     end
-    local width=math.min(math.max(180,requestedWidth),maxWidth)
-    local imageHeight=math.clamp(tonumber(config.ImageHeight) or 120,32,500)
-    local imageSource=config.Image or config.ImageId or config.AssetId or config.CustomLink or config.ImageURL
-    local customHeight=math.clamp(tonumber(config.CustomHeight) or 0,0,1000)
-    local actions=type(config.Buttons)=="table" and config.Buttons or {}
-    local actionCount=0
-    for index,button in ipairs(actions) do if index>3 then break end;if type(button)=="table" then actionCount=actionCount+1 end end
-    if requestedHeight==nil then
-        local content=tostring(config.Content or config.Description or "")
-        local textHeight=0
-        if content~="" then
-            local ok,dimensions=pcall(function()
-                return g:GetTextSize(content,11,_.FontMode=="Minecraft" and Enum.Font.Arcade or Enum.Font.GothamMedium,Vector2.new(math.max(1,width-28),1000))
-            end)
-            textHeight=ok and dimensions.Y or 18
+
+    if nextIndexTarget then
+        cachedIndexTarget = {
+            Id = "Index",
+            stage = nextIndexTarget,
+            names = names,
+            mystery = mystery,
+            left = missingCount,
+            all = { Id = "Index", any = true, names = names, mystery = mystery },
+        }
+
+        if State.indexStage ~= nextIndexTarget.i or State.indexLeft ~= missingCount then
+            local i4 = nextIndexTarget.i
+
+            State.indexLeft = missingCount
+            State.indexStage = i4
+
+            local missingAnimalNames = {}
+
+            for _, value12 in pairs(stages3) do
+                if value12.Name == nextIndexTarget.name then
+                    for _, value13 in pairs(value12.Animals) do
+                        if names[value13.name] then
+                            missingAnimalNames[#missingAnimalNames + 1] = value13.name
+                        end
+                    end
+                end
+            end
+
+            local nameSeparator = ", "
+
+            State.indexNames = table.concat(missingAnimalNames, nameSeparator)
+            State.indexWaitLog = nil
+            State.indexWait = nil
+
+            appendLog(
+                "Collect Index: stage %s is missing %d animals: %s",
+                tostring(nextIndexTarget.name),
+                missingCount,
+                table.concat(missingAnimalNames, ", ")
+            )
         end
-        local picture=(imageSource~=nil and imageSource~=false and imageSource~="") and imageHeight+8 or 0
-        requestedHeight=44+textHeight+picture+(customHeight>0 and customHeight+8 or 0)+actionCount*38
+    elseif State.indexStage then
+        State.indexLeft = nil
+        State.indexStage = nil
+        appendLog("Collect Index: all reachable stages complete (edge=%.0f)", lowest2)
     end
-    local height=math.min(math.max(48,requestedHeight),maxHeight)
-    local duration=tonumber(config.Duration or config.Delay)
-    if duration==nil then duration=6 end
-    local color=typeof(config.Color)=="Color3" and config.Color or Z.White
-    local background=typeof(config.BackgroundColor)=="Color3" and config.BackgroundColor or Color3.fromRGB(18,18,18)
-    et=et+1
-    local slot=_:Create("Frame",{
-        Name="CustomNotifSlot",BackgroundTransparency=1,BorderSizePixel=0,
-        Size=UDim2.fromOffset(width,height),LayoutOrder=et
-    },es)
-    local card=_:Create("Frame",{
-        Name="CustomNotify",BackgroundColor3=background,BorderSizePixel=0,
-        Size=UDim2.fromScale(1,1),ClipsDescendants=true
-    },slot)
-    _:Corner(card,8)
-    _:Stroke(card,color,0.55,1)
-    local icon=config.Icon
-    local titleLeft=icon and 39 or 14
-    if icon then _:MakeIcon(card,icon,{
-        Name="CustomNotifyIcon",Size=UDim2.fromOffset(18,18),
-        Position=UDim2.fromOffset(13,10),Color=color
-    }) end
-    local title=_:Label(card,{
-        Name="Title",Text=tostring(config.Title or "Notification"),TextColor3=color,
-        TextSize=13,Font=Enum.Font.GothamBold,TextTruncate=Enum.TextTruncate.AtEnd,
-        Position=UDim2.fromOffset(titleLeft,0),Size=UDim2.new(1,-titleLeft-36,0,30)
-    })
-    local closeButton=_:Create("TextButton",{
-        Name="Close",Text="×",Font=Enum.Font.GothamBold,TextSize=18,TextColor3=Z.Sub,
-        BackgroundTransparency=1,BorderSizePixel=0,AutoButtonColor=false,
-        Position=UDim2.new(1,-36,0,0),Size=UDim2.fromOffset(36,30),
-        Visible=config.ShowClose~=false
-    },card)
-    local body=_:Create("ScrollingFrame",{
-        Name="CustomNotifyBody",BackgroundTransparency=1,BorderSizePixel=0,
-        Position=UDim2.fromOffset(12,30),Size=UDim2.new(1,-24,1,-40),
-        AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new(0,0,0,0),
-        ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=2,
-        ScrollBarImageColor3=Z.Sub,ClipsDescendants=true
-    },card)
-    _:Create("UIListLayout",{
-        SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,8)
-    },body)
-    local image=_:Create("ImageLabel",{
-        Name="Image",BackgroundColor3=Z.Field,BackgroundTransparency=0.1,BorderSizePixel=0,
-        Size=UDim2.new(1,-4,0,imageHeight),LayoutOrder=1,Visible=false,Image="",
-        ScaleType=string.lower(tostring(config.Fit or "cover"))=="contain" and Enum.ScaleType.Fit
-            or (string.lower(tostring(config.Fit or "cover"))=="stretch" and Enum.ScaleType.Stretch or Enum.ScaleType.Crop)
-    },body)
-    _:Corner(image,7)
-    local text=_:Label(body,{
-        Name="Content",Text=tostring(config.Content or config.Description or ""),
-        TextColor3=Z.Text,TextSize=11,Font=Enum.Font.GothamMedium,
-        TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,
-        AutomaticSize=Enum.AutomaticSize.Y,Size=UDim2.new(1,-4,0,0),LayoutOrder=2
-    })
-    if string.lower(tostring(config.ImagePosition or "top"))=="bottom" then image.LayoutOrder=3 end
-    local customFrame=_:Create("Frame",{
-        Name="CustomContent",BackgroundTransparency=1,BorderSizePixel=0,
-        Size=UDim2.new(1,-4,0,customHeight),LayoutOrder=4,Visible=customHeight>0
-    },body)
-    local closed=false
-    local notify={Frame=card,Slot=slot,Body=body,CustomContent=customFrame,Image=image}
-    function notify:Close()
-        if closed then return end
-        closed=true
-        slot:Destroy()
-        if type(config.OnClose)=="function" then pcall(config.OnClose) end
-    end
-    notify.Destroy=notify.Close
-    function notify:SetTitle(value) if not closed then title.Text=tostring(value or "") end end
-    function notify:SetContent(value) if not closed then text.Text=tostring(value or "") end end
-    function notify:SetImage(value)
-        if closed then return false end
-        image.Visible=value~=nil and value~=false and value~=""
-        if not image.Visible then image.Image="";return true end
-        return _:SetImage(image,value)
-    end
-    function notify:SetSize(newWidth,newHeight)
-        if closed then return end
-        width=math.min(math.max(180,tonumber(newWidth) or width),maxWidth)
-        height=math.min(math.max(48,tonumber(newHeight) or height),maxHeight)
-        slot.Size=UDim2.fromOffset(width,height)
-    end
-    function notify:SetCustomHeight(value)
-        if closed then return end
-        local n=math.clamp(tonumber(value) or 0,0,1000)
-        customFrame.Size=UDim2.new(1,-4,0,n);customFrame.Visible=n>0
-    end
-    closeButton.Activated:Connect(function()notify:Close()end)
-    if imageSource~=nil then notify:SetImage(imageSource) end
-    for index,button in ipairs(actions) do
-        if index>3 then break end
-        if type(button)=="table" then
-            local item=_:Create("TextButton",{
-                Name="Action"..index,Text=tostring(button.Name or button.Text or button.Title or "Action"),
-                Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=Z.Text,
-                BackgroundColor3=Z.Field,BorderSizePixel=0,AutoButtonColor=true,
-                Size=UDim2.new(1,-4,0,30),LayoutOrder=4+index
-            },body)
-            _:Corner(item,6)
-            item.Activated:Connect(function()
-                if closed then return end
-                if type(button.Callback)=="function" then pcall(button.Callback,notify) end
-                if button.CloseOnClick~=false then notify:Close() end
-            end)
-        end
-    end
-    if type(config.Build)=="function" then
-        task.defer(function() if not closed then pcall(config.Build,customFrame,notify) end end)
-    end
-    if duration>0 then task.delay(duration,function()notify:Close()end) end
-    return notify
-end
-function eq:NotifyCustom(config) return self:CustomNotify(config) end
-eq.Elements= {}
 
- 
-local VLHPlaceId=tostring(game.PlaceId)
-eq.ConfigRoot="VeloriaHub/Configs"
-eq.ConfigFolder=eq.ConfigRoot.."/Place_"..VLHPlaceId
-eq.LegacyFolder="VeloriaHub"
-eq.Loading=false;
-eq.Flags=setmetatable( {}
-
-, {
-    __index=function(I, cF)local aQ=eq.Elements[cF]if aQ then local k, l=pcall(aQ.Get)if k then return l end end;
-    return nil end
-}
-
-)local eS= {
-    Items= {}
-    ,
-    Loaded=false,
-    Scanning=false,
-    Waiters= {}
-}
-
-local eT= {}
-
-local eU=nil;
-local eV=nil;
-local eW=nil;
-local eX,
-eY=false,
-false;
-local eZ,
-e_=false,
-false;
-local function f0()return writefile~=nil and readfile~=nil and isfile~=nil end;
-local function f1()if not(makefolder and isfolder)then return end;
-pcall(function()if not isfolder(eq.LegacyFolder)then makefolder(eq.LegacyFolder)end;
-if not isfolder(eq.ConfigRoot)then makefolder(eq.ConfigRoot)end;
-if not isfolder(eq.ConfigFolder)then makefolder(eq.ConfigFolder)end end)end;
-local function f2()if eV then return eV end;
-local f3=nil;
-if gethwid then local k,
-l=pcall(gethwid)if k and l then f3=tostring(l)end end;
-if not f3 then local k,
-l=pcall(function()return game:GetService("RbxAnalyticsService"):GetClientId()end)if k and l then f3=tostring(l)end end;
-f3=f3 or"no-hwid"eV= {
-    h="h".._.HashHex("mugi-hw:"..f3),
-    u="u".._.HashHex("mugi-uid:"..tostring(i.UserId))
-}
-
-return eV end;
-local function f4(a0)a0=tostring(a0 or"")a0=string.gsub(a0, "[^%w%-_ ]", "_")a0=string.gsub(a0, "^%s+", "")a0=string.gsub(a0, "%s+$", "")if#a0>40 then a0=string.sub(a0, 1, 40)end;
-if a0==""or string.sub(a0, 1, 1)=="_"then return nil end;
-return a0 end;
-local function f5(a0)return eq.ConfigFolder.."/"..tostring(a0)..".json"end;
-local function f6(dr)local k,
-dH=pcall(readfile, dr)if not k or type(dH)~="string"then return nil end;
-local f7,
-ce=pcall(f.JSONDecode, f, dH)if not f7 or type(ce)~="table"then return nil end;
-return ce end;
-local function f8(dr, ce)local k,
-f9=pcall(f.JSONEncode, f, ce)if not k then return false,
-"encode failed"end;
-local f7,
-fa=pcall(writefile, dr, f9)if not f7 then return false,
-tostring(fa)end;
-return true end;
-local function fb(eh, fc)if type(eh)~="table"then return false end;
-for I,
-a_ in ipairs(eh)do if a_==fc then return true end end;
-return false end;
-local function fd(eh, fc, aB)if not fb(eh, fc)then table.insert(eh, fc)end;
-while#eh>aB do table.remove(eh, 1)end end;
-local function fe(eh)local aI= {}
-
-if type(eh)=="table"then for I,
-a_ in ipairs(eh)do table.insert(aI, a_)end end;
-return aI end;
- 
-local function ff(c6)return type(c6)=="table" end;
-local function fh()for I,
-dy in ipairs(eT)do pcall(dy)end end;
-local function fi()return eq.ConfigFolder.."/_index.json"end;
-local function fj()return eq.ConfigFolder.."/_settings.json"end;
-local function fk()if e_ or not f0()then return end;
-e_=true;
-task.delay(1, function()e_=false;
-f1()local aI= {}
-
-for a0, fl in pairs(eS.Items)do aI[a0]= {
-    h=fl.h, u=fl.u, t=fl.t
-}
-
-end;
-f8(fi(), {
-    v=2, items=aI
-}
-
-)end)end;
-local function fm()if eU then return eU end;
-eU= {
-    autoload= {}
-    ,
-    autosave= {}
-}
-
-if f0()then local k,
-e8=pcall(isfile, fj())if k and e8 then local aH=f6(fj())if aH then eU.autoload=type(aH.autoload)=="table"and aH.autoload or {}
-
-eU.autosave=type(aH.autosave)=="table"and aH.autosave or {}
-
-end end end;
-return eU end;
-local function fn()if eZ or not f0()then return end;
-eZ=true;
-task.delay(0.6, function()eZ=false;
-f1()f8(fj(), eU or {
-    autoload= {}
-    , autosave= {}
-}
-
-)end)end;
- 
-local function fo(e0)return e0.shared end;
-local function fp(e0,a0)e0.shared=a0 end;
-local function fq(dr)local aH=f6(dr)if not aH then return nil end;
-if aH.v==2 then return {
-    h=fe(aH.hwids),
-    u=fe(aH.uids),
-    t=tonumber(aH.saved)or 0
-}
-
-end;
-return {
-    h= {}
-    ,
-    u= {}
-    ,
-    t=0,
-    legacy=true
-}
-
-end;
-function eq:GetOwner()local fg=f2()return {
-    Hwid=fg.h,
-    Account=fg.u
-}
-
-end;
-function eq:RefreshOwner()eV=nil;
-fh()return self:GetOwner()end;
-function eq:OnConfigsChanged(dy)table.insert(eT, dy)return {
-    Disconnect=function()for aJ,
-    d5 in ipairs(eT)do if d5==dy then table.remove(eT, aJ)break end end end
-}
-
-end;
-function eq:RescanConfigs(fr, fs)if not f0()or not listfiles then if fr then task.spawn(fr)end;
-return false end;
-if eS.Scanning then if fr then table.insert(eS.Waiters, fr)end;
-return true end;
-eS.Scanning=true;
-if fr then table.insert(eS.Waiters, fr)end;
-task.spawn(function()f1()if not eS.Loaded and not fs then local e8=false;
-pcall(function()e8=isfile(fi())end)if e8 then local aH=f6(fi())if aH and type(aH.items)=="table"then for a0, fl in pairs(aH.items)do if type(fl)=="table"then eS.Items[a0]= {
-    h=fe(fl.h), u=fe(fl.u), t=tonumber(fl.t)or 0
-}
-
-end end end end end;
-if fs then eS.Items= {}
-
-end;
-local ft= {}
-
-local fu=0;
-local k, fv=pcall(listfiles, eq.ConfigFolder)if k and type(fv)=="table"then for I, dr in ipairs(fv)do local a0=string.match(tostring(dr), "([^/\\]+)%.json$")if a0 and string.sub(a0, 1, 1)~="_"then ft[a0]=true;
-if not eS.Items[a0]then local cQ=fq(f5(a0))if cQ and not cQ.legacy then eS.Items[a0]=cQ end;
-fu=fu+1;
-if fu%6==0 then task.wait()end end end end end;
-for a0 in pairs(eS.Items)do if not ft[a0]then eS.Items[a0]=nil end end;
- 
-eS.Loaded=true;
-eS.Scanning=false;
-fk()local ef=eS.Waiters;
-eS.Waiters= {}
-
-fh()for I, cP in ipairs(ef)do pcall(cP)end end)return true end;
-function eq:GetConfigs()if not eS.Loaded and not eS.Scanning then self:RescanConfigs()end;
-local aI= {}
-
-for a0,
-fl in pairs(eS.Items)do if ff(fl)then table.insert(aI, a0)end end;
-table.sort(aI, function(bz, c5)return string.lower(bz)<string.lower(c5)end)return aI end;
-function eq:SaveConfig(a0, fA)if not f0()then return false,
-"writefile is not supported"end;
-local cf=f4(a0)if not cf then return false,
-"invalid config name"end;
-f1()local dr=f5(cf)local f3,
-fB= {}
-
-,
-{}
-
-local e8=false;
-pcall(function()e8=isfile(dr)end)if e8 then local fx=f6(dr)if fx and fx.v==2 then local c6= {
-    h=fe(fx.hwids),
-    u=fe(fx.uids)
-}
-
-if not ff(c6)then return false,
-"config belongs to another owner"end;
-f3,
-fB=c6.h,
-c6.u end end;
-f3={} fB={} local ce= {}
-
-for aU,
-aQ in pairs(self.Elements)do local k,
-l=pcall(aQ.Get)if k and l~=nil then local f7,
-fC=pcall(aQ.Encode, l)if f7 and fC~=nil then ce[aU]=fC end end end;
-local fz= {
-    v=2,
-    placeId=VLHPlaceId,
-    name=cf,
-    saved=os.time(),
-    hwids=f3,
-    uids=fB,
-    data=ce
-}
-
-local fD,
-fa=f8(dr, fz)if not fD then return false,
-fa end;
-eS.Items[cf]= {
-    h=f3,
-    u=fB,
-    t=fz.saved
-}
-
-fk()if not fA then fh()end;
-return true,
-cf end;
-function eq:LoadConfig(a0, fr)if not f0()then if fr then task.spawn(fr, false, "readfile is not supported")end;
-return false,
-"readfile is not supported"end;
-local cf=f4(a0)if not cf then if fr then task.spawn(fr, false, "invalid config name")end;
-return false,
-"invalid config name"end;
-local dr=f5(cf)local e8=false;
-pcall(function()e8=isfile(dr)end)if not e8 then if fr then task.spawn(fr, false, "config not found")end;
-return false,
-"config not found"end;
-local fz=f6(dr)if not fz then if fr then task.spawn(fr, false, "decode failed")end;
-return false,
-"decode failed"end;
-if fz.placeId~=nil and tostring(fz.placeId)~=VLHPlaceId then
-    if fr then task.spawn(fr,false,"config belongs to another PlaceId") end
-    return false,"config belongs to another PlaceId"
-end;
-local ce=fz;
-if fz.v==2 then if not ff( {
-    h=fz.hwids, u=fz.uids
-}
-
-)then if fr then task.spawn(fr, false, "no access to this config")end;
-return false,
-"no access to this config"end;
-ce=type(fz.data)=="table"and fz.data or {}
-
-end;
-local fE=self;
-fE.Loading=true;
-task.spawn(function()local aY=0;
-for aU, fc in pairs(ce)do local aQ=fE.Elements[aU]if aQ then pcall(function()local value=aQ.Decode(fc);aQ.Set(value);if aQ.OnImport then aQ.OnImport(value) end end)aY=aY+1;
-if aY%6==0 then task.wait()end end end;
-task.wait()fE.Loading=false;
-fE.LastConfig=cf;
-if fr then pcall(fr, true, cf)end end)return true,
-cf end;
- 
-function eq:ExportConfigText()
-    local values={}
-    for key,element in pairs(self.Elements) do
-        local ok,value=pcall(element.Get)
-        if ok and value~=nil then
-            local encodedOk,encoded=pcall(element.Encode,value)
-            if encodedOk and encoded~=nil then values[key]=encoded end
-        end
-    end
-    local ok,text=pcall(function()return f:JSONEncode({format="VLH_CONFIG",version=1,placeId=VLHPlaceId,data=values})end)
-    if not ok then return false,"Gagal membuat teks konfigurasi: "..tostring(text) end
-    return true,text
-end
-function eq:ImportConfigText(text)
-    if type(text)~="string" or text=="" then return false,"Teks konfigurasi kosong." end
-    if #text>262144 then return false,"Teks konfigurasi terlalu besar." end
-    if self.Loading then return false,"Konfigurasi lain sedang dimuat." end
-    local ok,payload=pcall(function()return f:JSONDecode(text)end)
-    if not ok or type(payload)~="table" or payload.format~="VLH_CONFIG" or payload.version~=1 or type(payload.data)~="table" then
-        return false,"Format konfigurasi tidak valid."
-    end
-    if payload.placeId~=nil and tostring(payload.placeId)~=VLHPlaceId then
-        return false,"Teks config berasal dari Place ID lain."
-    end
-    local applied,skipped,failed=0,0,0
-    self.Loading=true
-    for key,raw in pairs(payload.data) do
-        local element=type(key)=="string" and self.Elements[key] or nil
-        if element then
-            local decodedOk,value=pcall(element.Decode,raw)
-            local currentOk,current=pcall(element.Get)
-            local compatible=decodedOk and value~=nil and currentOk and typeof(value)==typeof(current)
-            if compatible then
-                local setOk=pcall(element.Set,value)
-                if setOk then
-                    applied=applied+1
-                    if element.OnImport then pcall(element.OnImport,value) end
-                else failed=failed+1 end
-            else skipped=skipped+1 end
-        else skipped=skipped+1 end
-    end
-    task.defer(function()self.Loading=false end)
-    if failed>0 then return false,string.format("%d diterapkan, %d dilewati, %d gagal.",applied,skipped,failed) end
-    return true,string.format("%d diterapkan, %d dilewati.",applied,skipped)
-end
- 
-local VLHPresets={}
-local function VLHCopyPresetValue(value,seen)
-    if type(value)~="table" then return value end
-    seen=seen or {}
-    if seen[value] then return seen[value] end
-    local copy={} seen[value]=copy
-    for key,item in pairs(value) do copy[key]=VLHCopyPresetValue(item,seen) end
-    return copy
-end
-function eq:RegisterPreset(name,values)
-    if type(name)~="string" or not name:match("%S") or type(values)~="table" then
-        return false,"Nama preset dan tabel nilai diperlukan."
-    end
-    for key in pairs(values) do
-        if type(key)~="string" or key=="" then return false,"Flag preset harus berupa string." end
-    end
-    VLHPresets[name]=VLHCopyPresetValue(values)
-    return true
-end
-function eq:RegisterPresets(presets)
-    if type(presets)~="table" then return false,"Preset harus berupa tabel." end
-    local count=0
-    for name,values in pairs(presets) do
-        local ok,err=self:RegisterPreset(name,values)
-        if not ok then return false,err end
-        count=count+1
-    end
-    return true,count
-end
-function eq:GetPresets()
-    local names={} for name in pairs(VLHPresets) do table.insert(names,name) end
-    table.sort(names,function(a,b)return string.lower(a)<string.lower(b) end)
-    return names
-end
-function eq:ApplyPreset(name)
-    local values=VLHPresets[name]
-    if not values then return false,"Preset tidak ditemukan." end
-    if self.Loading then return false,"Konfigurasi lain sedang dimuat." end
-    local result={applied=0,skipped=0,failed=0}
-    self.Loading=true
-    for flag,value in pairs(values) do
-        local element=self.Elements[flag]
-        if element then
-            local got,current=pcall(element.Get)
-            if got and typeof(value)==typeof(current) then
-                local copy=VLHCopyPresetValue(value)
-                local setOk=pcall(element.Set,copy)
-                if setOk then
-                    result.applied=result.applied+1
-                    if element.OnImport then pcall(element.OnImport,copy) end
-                else result.failed=result.failed+1 end
-            else result.skipped=result.skipped+1 end
-        else result.skipped=result.skipped+1 end
-    end
-    self.Loading=false
-    if result.applied>0 then self:MarkDirty() end
-    if result.failed>0 or result.applied==0 then return false,result end
-    return true,result
-end
-function eq:GetConfigPlaceId() return VLHPlaceId end
-function eq:DeleteConfig(a0)if not(delfile and isfile)then return false end;
-local cf=f4(a0)if not cf then return false end;
-local c6=eS.Items[cf]if c6 and not ff(c6)then return false end;
-local dr=f5(cf)local e8=false;
-pcall(function()e8=isfile(dr)end)if not e8 then eS.Items[cf]=nil;
-fh()return false end;
-if not c6 then local cQ=fq(dr)if cQ and not ff(cQ)then return false end end;
-local k=pcall(delfile, dr)if not k then return false end;
-eS.Items[cf]=nil;
-local aP=fm()if fo(aP.autoload)==cf then fp(aP.autoload, nil)end;
-if fo(aP.autosave)==cf then fp(aP.autosave, nil)eW=nil end;
-fn()fk()fh()return true end;
-function eq:SetAutoLoad(a0)local aP=fm()fp(aP.autoload, a0 and f4(a0)or nil)fn()end;
-function eq:GetAutoLoad()return fo(fm().autoload)end;
-function eq:LoadAutoConfig(fr)local a0=self:GetAutoLoad()if not a0 then if fr then task.spawn(fr, false, "no auto-load config")end;
-return false end;
-self:RescanConfigs(function()local c6=eS.Items[a0]if c6 and ff(c6)then self:LoadConfig(a0, fr)elseif fr then fr(false, "config not available")end end)return true end;
-function eq:SetAutoSave(a0)local aP=fm()local cf=a0 and f4(a0)or nil;
-fp(aP.autosave, cf)eW=cf;
-fn()end;
-function eq:GetAutoSave()eW=fo(fm().autosave)return eW end;
-function eq:MarkDirty()if self.Loading or not self.Armed then return end;
-if not eW then return end;
-eX=true;
-if eY then return end;
-eY=true;
-task.delay(1.5, function()eY=false;
-if eX and eW and not self.Loading then eX=false;
-self:SaveConfig(eW, true)end end)end;
-function eq:ClearImageCache()_:ClearImageCache()end;
-function eq:Notify(ew)return self:SetNotification(ew)end;
- 
-function eq:AddLog(...) end
-function eq:ReportError(...) end
-function eq:GetLogs() return {} end
-function eq:ClearLogs() end
-function eq:OnLog(...) return {Disconnect=function()end} end
-local function VLHWrapCallback(callback,kind,name,flag)
-    if type(callback)~="function" then return callback end
-    if not flag then return callback end
-    return function(...)
-        eq:MarkDirty()
-        return callback(...)
-    end
+    return cachedIndexTarget
 end
 
-function eq:RegisterIcon(a0, d0)return aD:Register(a0, d0)end;
-function eq:HasIcon(a0)return VLHRemoteIcons[aF(a0)]~=nil or aD:Resolve(a0)~=nil end;
-function eq:GetIcons()
-    local list=aD:List() local seen={}
-    for _,name in ipairs(list) do seen[name]=true end
-    for name in pairs(VLHRemoteIcons) do if not seen[name] then table.insert(list,name) end end
-    table.sort(list) return list
-end;
-function eq:ImportIconsJSON(input, options)
-    options=type(options)=="table" and options or {}
-    local data=input
-    if type(input)=="string" then
-        local ok,result=pcall(function() return f:JSONDecode(input) end)
-        if not ok then return false,"Invalid JSON: "..tostring(result) end
-        data=result
-    end
-    if type(data)~="table" then return false,"Expected a JSON object mapping icon names to definitions" end
-    local result={added=0,skipped=0,invalid=0}
-    for name,definition in pairs(data) do
-        if type(name)~="string" or name=="" or #VLHCandidates(definition)==0 then
-            result.invalid=result.invalid+1
-        elseif options.Overwrite~=true and self:HasIcon(name) then
-            result.skipped=result.skipped+1
-        else
-            VLHRemoteIcons[aF(name)]=definition
-            result.added=result.added+1
-        end
-    end
-    return true,result
-end;
-function eq:LoadIconsURL(url)
-    url=url or VLHIconURL
-    local body=de(url)
-    if not body then VLHIconStatus={loaded=false,count=0,error="Failed to load icon.json"};return false,VLHIconStatus.error end
-    local ok,result=self:ImportIconsJSON(body)
-    if not ok then VLHIconStatus={loaded=false,count=0,error=result};return false,result end
-    VLHIconStatus={loaded=true,count=result.added,skipped=result.skipped,invalid=result.invalid,url=url}
-    return true,result
-end;
-function eq:GetIconJSONStatus()
-    local copy={} for k,v in pairs(VLHIconStatus) do copy[k]=v end return copy
-end;
- 
- 
-do local ok,err=eq:LoadIconsURL(VLHIconURL) if not ok then eq:ReportError("Icon JSON",err) end end;
-
-task.defer(function()if f0()then eq:GetAutoSave()eq:RescanConfigs()end end)function eq:CreateWindow(ew)ew=ew or {} if ew.FontMode~=nil then self:SetFontMode(ew.FontMode) end local compactMode=ew.Compact==true local fF=ew[1]or ew.Title or"Veloria Hub"local fG=ew[2]or ew.Description or""local fH=ew[3]or ew["Tab Width"]or 144;
-local fI=ew[4]or ew.SizeUi or UDim2.fromOffset(858, 560)local fJ=ew[5]or ew.Keybind or Enum.KeyCode.RightControl;
-local VLH_LOGO="rbxassetid://117785011367332"
-local VLH_FLOAT_ICON="rbxassetid://87349158369586"
-local function resolveVLHIcon(value, fallback)
-    fallback=fallback or VLH_LOGO
-    if value==nil then return fallback end
-    if type(value)=="string" then
-        local alias=string.lower(value)
-        if alias=="default" or alias=="vlh" or alias=="veloria" or alias=="veloria hub" then
-            return fallback
-        end
-    end
-    return value
-end
-local fK=VLH_FLOAT_ICON local fL= {}
-
-local fM= {}
-
-local fN,
-fO= {}
-
-,
-{}
-
-local fP=false;
-local fQ=true;
-local function fR(p)table.insert(fN, p)return p end;
-local function fS(a3, fT, fU, fV, fW)local ad=c:Create(a3, TweenInfo.new(fU, fW or Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, fV or false, 0), fT)ad:Play()table.insert(fO, ad)return ad end;
-local fX=_:Create("ScreenGui", {
-    Name="VLHMain", ZIndexBehavior=Enum.ZIndexBehavior.Sibling, ResetOnSpawn=false, IgnoreGuiInset=true, DisplayOrder=100
-}
-
-, _:GetGuiParent())
- 
- 
-pcall(function() fX.ScreenInsets=Enum.ScreenInsets.None end)
-pcall(function() fX.ClipToDeviceSafeArea=false end)
-local ch=tonumber(ew.Scale or ew.UIScale)or 0.9;
-do local fY=fX.AbsoluteSize;
-if fY and fY.X>0 and fY.Y>0 then if fI.X.Offset>0 then ch=math.min(ch, fY.X*0.92/fI.X.Offset)end;
-if fI.Y.Offset>0 then ch=math.min(ch, fY.Y*0.88/fI.Y.Offset)end end;
-ch=math.clamp(ch, 0.5, 1.5)end;
-local fZ=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=fI, Name="DropShadowHolder"
-}
-
-, fX)local f_=_:Create("UIScale", {
-    Scale=ch
-}
-
-, fZ)local g0=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0, BorderSizePixel=0, ClipsDescendants=true, Size=UDim2.new(1, 0, 1, 0), ZIndex=1, Name="Main"
-}
-
-, fZ)_:Corner(g0, 0)local g1=_:Stroke(g0, Color3.fromRGB(72, 72, 72), 0.62, 1)local g3=_:Create("ImageLabel", {
-    BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=0, ScaleType=Enum.ScaleType.Crop, ImageTransparency=0.35, Visible=false, Name="Background"
-}
-
-, g0)_:Corner(g3, 0)local g4=_:Create("Frame", {
-    BackgroundColor3=Z.Black, BackgroundTransparency=0.45, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=0, Visible=false, Name="BackgroundDim"
-}
-
-, g0)_:Corner(g4, 12)local g5=tonumber(ew.BackgroundTransparency)or 0.35;
-local g6=tonumber(ew.BackgroundDim)or 0.45;
-local function g7(g8, ed)ed=ed or {}
-
-if g8==nil or g8==""or g8==false then g3.Visible=false;
-g4.Visible=false;
-g3.Image=""return false end;
-local g9=string.lower(tostring(ed.Fit or ew.BackgroundFit or"crop"))g3.ScaleType=g9=="fit"and Enum.ScaleType.Fit or(g9=="stretch"and Enum.ScaleType.Stretch or Enum.ScaleType.Crop)if ed.Transparency~=nil then g5=tonumber(ed.Transparency)or g5 end;
-if ed.Dim~=nil then g6=tonumber(ed.Dim)or g6 end;
-g3.ImageTransparency=1;
-g3.Visible=true;
-g4.BackgroundTransparency=g6;
-g4.Visible=true;
-return _:SetImage(g3, g8, {
-    OnLoad=function()_:Tween(g3, 0.4, {
-        ImageTransparency=g5
-    }
-    )end, OnFail=function()g3.Visible=false;
-    g4.Visible=false end
-}
-
-)end;
-local ci=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 0, 54), Name="Top"
-}
-
-, g0)_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, Position=UDim2.new(0, 0, 0, 54), Size=UDim2.new(1, 0, 0, 1), Name="DecideFrame"
-}
-
-, g0)local ga=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 0, 0, 54), Size=UDim2.new(1, 0, 0, 1), Name="DecideGlow"
-}
-
-, g0)local gc=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=true, Size=UDim2.new(0, fH+28, 1, 0), Name="TitleHolder"
-}
-
-, ci)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder, VerticalAlignment=Enum.VerticalAlignment.Center, Padding=UDim.new(0, 7)
-}
-
-, gc)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 9)
-}
-
-, gc)local gd=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=1, Size=UDim2.new(0, 0, 0, 0), Visible=false, Name="HeaderIconSlot"
-}
-
-, gc)local function ge(g8)for I,
-gf in ipairs(gd:GetChildren())do gf:Destroy()end;
-if g8==nil or g8==""or g8==false then gd.Visible=false;
-gd.Size=UDim2.new(0,0,0,0)
-return end;
-g8=resolveVLHIcon(g8)
-local headerLogoSize=math.clamp(tonumber(ew.HeaderLogoSize) or 32,24,40)
-gd.Size=UDim2.new(0,headerLogoSize,0,headerLogoSize)
-local ek=_:MakeIcon(gd, g8, {
-    Size=UDim2.new(0, headerLogoSize, 0, headerLogoSize), Color=Z.White, Name="Icon"
-}
-
-)if ek then gd.Visible=true;
-if ek.Kind=="image"then ek.Image.ScaleType=Enum.ScaleType.Fit;
-_:Corner(ek.Image, 6)end else gd.Visible=false;gd.Size=UDim2.new(0,0,0,0) end end;
-local headerIcon=ew.HeaderIcon
-if headerIcon==nil then headerIcon=ew.TitleIcon or ew.DefaultIcon or ew.VLHIcon or "Default" end
-ge(headerIcon)  
- 
-_:Label(gc, {
-    Text=tostring(ew.Brand or eq.Brand), TextColor3=Z.White, TextSize=math.clamp(tonumber(ew.BrandSize) or 14, 11, 18),
-    TextTruncate=Enum.TextTruncate.AtEnd, LayoutOrder=2,
-    Size=UDim2.new(1,-54,0,22), Name="Brand"
-})
-local titleCenter=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5,0), Position=UDim2.new(0.5,0,0,0),
-    Size=UDim2.new(0.42,0,1,0), BackgroundTransparency=1,
-    BorderSizePixel=0, ClipsDescendants=true, Name="CenteredTitle"
-},ci)
-local gg=_:Label(titleCenter, {
-    Text=fF, TextColor3=Z.White, TextSize=math.clamp(tonumber(ew.TitleSize) or 14, 11, 20), TextXAlignment=Enum.TextXAlignment.Center,
-    TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0,0,0,7),
-    Size=UDim2.new(1,0,0,18), Name="Title"
-})
-local gh=_:Label(titleCenter, {Text="", Visible=false, Size=UDim2.new(0,0,0,0), Name="Separator"})
-local gi=_:Label(titleCenter, {
-    Font=Enum.Font.GothamMedium, Text=fG, TextColor3=Z.Sub, TextSize=12,
-    TextXAlignment=Enum.TextXAlignment.Center, TextTruncate=Enum.TextTruncate.AtEnd,
-    Position=UDim2.new(0,0,0,28), Size=UDim2.new(1,0,0,16), Name="Description"
-})
-local descriptionText=tostring(fG or "")
-local descriptionTyping=ew.DescriptionTyping==true
-local descriptionSpeed=math.clamp(tonumber(ew.DescriptionTypingSpeed)or 0.055,0.015,0.25)
-local descriptionPause=math.clamp(tonumber(ew.DescriptionTypingPause)or 1.15,0.2,5)
-local descriptionGeneration=0
-local function gj()
-    local hasDescription=descriptionText~=""
-    gh.Visible=false
-    gi.Visible=hasDescription
-    gg.Position=hasDescription and UDim2.new(0,0,0,7) or UDim2.new(0,0,0,18)
-end
-local function gTypingStart()
-    descriptionGeneration=descriptionGeneration+1
-    local generation=descriptionGeneration
-    if not descriptionTyping or descriptionText=="" then
-        gi.Text=descriptionText
-        gj()
+local function invalidateCaughtIndexCache(key8)
+    if not State.AutoCollectIndex then
         return
     end
+
+    indexRetryAt[key8] = (indexRetryAt[key8] or 0) + 1
+
     task.spawn(function()
-        while not fP and gi.Parent and generation==descriptionGeneration do
-            local current=descriptionText
-            for index=1,#current do
-                if fP or not gi.Parent or generation~=descriptionGeneration then return end
-                gi.Text=string.sub(current,1,index)
-                task.wait(descriptionSpeed)
-            end
-            task.wait(descriptionPause)
-            for index=#current,0,-1 do
-                if fP or not gi.Parent or generation~=descriptionGeneration then return end
-                gi.Text=string.sub(current,1,index)
-                task.wait(math.max(descriptionSpeed*0.58,0.015))
-            end
-            task.wait(0.28)
+        task.wait(4)
+        local unlockedAnimalsList = "," .. tostring(getPlayerAttribute("UnlockedAnimals") or "") .. ","
+        local isAnimalUnlocked = string.find(unlockedAnimalsList, "," .. key8 .. ",", 1, true)
+
+        if isAnimalUnlocked then
+            indexRetryAt[key8] = nil
+        elseif indexRetryAt[key8] and indexRetryAt[key8] >= 2 then
+            completedIndexNames[key8] = true
+            indexLastScannedAt = nil
+            appendLog("Collect Index: caught %s twice without index progress; skipping", key8)
         end
     end)
 end
-gj()
-gTypingStart()
-local gk=_:Create("Frame", {
-    AnchorPoint=Vector2.new(1, 0.5), BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(1, -80, 0.5, 0), Size=UDim2.new(0, 0, 0, 18), AutomaticSize=Enum.AutomaticSize.X, Name="Tags"
-}
 
-, ci)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder, VerticalAlignment=Enum.VerticalAlignment.Center, Padding=UDim.new(0, 5)
-}
+local function processDailyQuestRewards()
+    local questData = getDailyQuests()
 
-, gk)local function gl()gc.Size=UDim2.new(0, fH+28, 1, 0)end;
-gk:GetPropertyChangedSignal("AbsoluteSize"):Connect(gl)gl()local gm= {}
-
-local gn= {}
-
-local go=3;
-function gm:Add(cR, gp)if type(cR)=="table"then gp=cR[2]or cR.Icon;
-cR=cR[1]or cR.Text end;
-if#gn>=go then return {
-    Frame=nil,
-    Set=function()end,
-    SetIcon=function()end,
-    Remove=function()end
-}
-
-end;
-cR=tostring(cR or"Tag")local gq=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 0, 17), LayoutOrder=#gn+1, Name="Tag"
-}
-
-, gk)_:Round(gq)_:Stroke(gq, Z.White, 0.75, 1)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder, VerticalAlignment=Enum.VerticalAlignment.Center, Padding=UDim.new(0, 4)
-}
-
-, gq)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 7), PaddingRight=UDim.new(0, 8)
-}
-
-, gq)local gr=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=1, Size=UDim2.new(0, 13, 0, 13), Visible=false, Name="TagIconSlot"
-}
-
-, gq)local gs=_:Label(gq, {
-    Text=cR, TextColor3=Z.Text, TextSize=10, TextXAlignment=Enum.TextXAlignment.Center, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 1, 0), LayoutOrder=2, Name="TagText"
-}
-
-)local gt= {
-    Frame=gq
-}
-
-local gu= {
-    Frame=gq
-}
-
-table.insert(gn, gt)function gu:SetIcon(g8)for I,
-gf in ipairs(gr:GetChildren())do gf:Destroy()end;
-if g8==nil or g8==""or g8==false then gr.Visible=false;
-return end;
-local ek=_:MakeIcon(gr, g8, {
-    Size=UDim2.new(0, 13, 0, 13), Color=Z.Text, Thickness=1.6, Name="TagIcon"
-}
-
-)gr.Visible=ek~=nil end;
-function gu:Set(gv)if gq.Parent then gs.Text=tostring(gv)end end;
-function gu:Remove()for P,
-l in ipairs(gn)do if l==gt then table.remove(gn, P)break end end;
-gq:Destroy()for P,
-l in ipairs(gn)do l.Frame.LayoutOrder=P end end;
-if gp then gu:SetIcon(gp)end;
-return gu end;
-function gm:AddDynamic(ec, gw, gx, gp)ec=ec or""gw=gw or function()return""end;
-local function gy()local aX,
-fc=pcall(gw)fc=aX and fc~=nil and tostring(fc)or"Unknown"return ec~=""and ec..": "..fc or fc end;
-local gu=gm:Add(gy(), gp)if gx and gu.Frame then task.spawn(function()while gu.Frame and gu.Frame.Parent do task.wait(gx)if not(gu.Frame and gu.Frame.Parent)then break end;
-gu:Set(gy())end end)end;
-return gu end;
-function gm:AddExecutorTag(gx, gp)return gm:AddDynamic("Executor", function()return j()end, gx, gp or"cpu")end;
-fL.Tags=gm;
-function fL:SetTitle(gz)gg.Text=tostring(gz)end;
-function fL:SetDescription(gA)
-    descriptionText=tostring(gA or "")
-    gj()
-    gTypingStart()
-end;
-local gB=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.Panel, BackgroundTransparency=0.08, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(1, -8, 0.5, 0), Size=UDim2.new(0, 28, 0, 28), Name="Close"
-}
-
-, ci)_:Corner(gB, 6)for I,
-b5 in ipairs( {
-    45, -45
-}
-
-)do local cj=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Rotation=b5, Size=UDim2.new(0, 11, 0, 2), Name="XBar"
-}
-
-, gB)_:Round(cj)end;
-gB.MouseEnter:Connect(function()_:Tween(gB, 0.15, {
-    BackgroundColor3=Color3.fromRGB(42, 42, 42)
-}
-
-)end)gB.MouseLeave:Connect(function()_:Tween(gB, 0.2, {
-    BackgroundColor3=Z.Panel
-}
-
-)end)local gC=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(1, -44, 0.5, 0), Size=UDim2.new(0, 28, 0, 28), Name="Min"
-}
-
-, ci)_:Corner(gC, 6)local gD=_:Stroke(gC, Z.White, 0.8, 1)local gE=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 9, 0, 2), Name="MinBar"
-}
-
-, gC)_:Round(gE)gC.MouseEnter:Connect(function()_:Tween(gC, 0.15, {
-    BackgroundTransparency=0.8
-}
-
-)_:Tween(gD, 0.15, {
-    Transparency=0.5
-}
-
-)end)gC.MouseLeave:Connect(function()_:Tween(gC, 0.2, {
-    BackgroundTransparency=0.9
-}
-
-)_:Tween(gD, 0.2, {
-    Transparency=0.8
-}
-
-)end)if ew.Tags or ew[7]then for I,
-gF in ipairs(ew.Tags or ew[7])do gm:Add(gF)end end;
-local gG=_:Create("Frame", {
-    BackgroundColor3=Color3.fromRGB(5, 5, 5), BackgroundTransparency=0.08,
-    BorderSizePixel=0, Position=UDim2.new(0, 5, 0, 60), Size=UDim2.new(0, fH, 1, -110), Name="LayersTab"
-}
-
-, g0)local gH=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Color3.fromRGB(13, 13, 13), BackgroundTransparency=0,
-    BorderSizePixel=0, Position=UDim2.new(0, 0, 1, -6), Size=UDim2.new(1, -4, 0, 32), Name="SBC"
-}
-
-, gG)_:Corner(gH, 7)local gI=_:Stroke(gH, Z.White, 0.88, 1)local gJ=_:MakeIcon(gH, "search", {
-    AnchorPoint=Vector2.new(0, 0.5), Position=UDim2.new(0, 8, 0.5, 0), Size=UDim2.new(0, 15, 0, 15), ZIndex=2, Color=Z.Sub, Name="SI"
-}
-
-)local gK=_:Create("TextBox", {
-    Font=Enum.Font.Gotham, PlaceholderText="Search...", PlaceholderColor3=Z.Sub, Text="", TextColor3=Z.Text, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, ClearTextOnFocus=false, BackgroundTransparency=1, BorderSizePixel=0, ZIndex=2, Position=UDim2.new(0, 26, 0, 0), Size=UDim2.new(1, -32, 1, 0), Name="SearchBox"
-}
-
-, gH)gK.Focused:Connect(function()if gJ then gJ.SetColor(Z.White, true)end;
-_:Tween(gI, 0.15, {
-    Transparency=0.5
-}
-
-)end)gK.FocusLost:Connect(function()if gJ then gJ.SetColor(Z.Sub, true)end;
-_:Tween(gI, 0.15, {
-    Transparency=0.9
-}
-
-)end)local gL=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, fH+20, 0, 64), Size=UDim2.new(1, -(fH+28), 1, -124), Name="Layers"
-}
-
-, g0)local gDivider=_:Create("Frame", {BackgroundColor3=Z.White, BackgroundTransparency=0.91, BorderSizePixel=0, Position=UDim2.new(0, fH+8, 0, 54), Size=UDim2.new(0, 1, 1, -104), Name="SidebarDivider"}, g0)local gM=_:Label(gL, {
-    Text="", TextColor3=Z.White, TextSize=15, Size=UDim2.new(1, 0, 0, 22), Name="NameTab"
-}
-
-)_:AddGradient(gM, 0)local gN=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, 0, 0, 26), Size=UDim2.new(1, 0, 1, -26), Name="LayersReal"
-}
-
-, gL)local gO=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=0, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(1, -4, 1, -44), Name="ScrollTab"
-}
-
-, gG)_:Create("UIListLayout", {
-    Padding=UDim.new(0, 3), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, gO)local gP=type(ew.Profile)=="table"and ew.Profile or {}
-
-local gQ= {
-    Small= {
-        Footer=50,
-        Avatar=28,
-        Text=12
-    }
-    ,
-    Medium= {
-        Footer=54,
-        Avatar=32,
-        Text=12
-    }
-    ,
-    Large= {
-        Footer=60,
-        Avatar=38,
-        Text=13
-    }
-}
-
-local function gR(a_)local aZ=string.lower(tostring(a_ or""))if aZ=="medium"or aZ=="mid"or aZ=="m"then return"Medium"end;
-if aZ=="large"or aZ=="big"or aZ=="l"then return"Large"end;
-return"Small"end;
-local gS=gR(gP.Size or ew.ProfileSize)local gT=(gP.Rainbow or ew.ProfileRainbow)==true;
-local gU=math.clamp(tonumber(gP.RainbowSpeed or ew.ProfileRainbowSpeed)or 4, 1, 30)local gV=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Color3.fromRGB(7, 7, 7), BackgroundTransparency=0.02, BorderSizePixel=0, Position=UDim2.new(0, 0, 1, 0), Size=UDim2.new(1, 0, 0, 50), Name="AvatarFooter"
-}
-
-, g0)_:Corner(gV, 0)_:Stroke(gV, Z.White, 0.92, 1)local gVTop=_:Create("Frame", {BackgroundColor3=Z.White, BackgroundTransparency=0.88, BorderSizePixel=0, Position=UDim2.new(0, 0, 0, -1), Size=UDim2.new(1, 0, 0, 1), Name="FooterTopLine"}, gV)local gW=_:Create("UIGradient", {
-    Color=ColorSequence.new( {
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 70, 70)), ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 160, 40)), ColorSequenceKeypoint.new(0.34, Color3.fromRGB(255, 235, 60)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(60, 220, 100)), ColorSequenceKeypoint.new(0.67, Color3.fromRGB(50, 200, 230)), ColorSequenceKeypoint.new(0.84, Color3.fromRGB(70, 110, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 80, 255))
-    }
-    ), Enabled=false, Name="RainbowGradient"
-}
-
-, gV)local gX=_:Create("Frame", {
-    BackgroundColor3=Z.Black, BackgroundTransparency=0.5, BorderSizePixel=0, Position=UDim2.new(0, 2, 0, 2), Size=UDim2.new(1, -4, 1, -4), Visible=false, Name="RainbowScrim"
-}
-
-, gV)_:Corner(gX, 6)local gY=_:Create("ImageLabel", {
-    Image="rbxasset://textures/ui/GuiImagePlaceholder.png", AnchorPoint=Vector2.new(0, 0.5), BackgroundColor3=Z.Field, BorderSizePixel=0, Position=UDim2.new(0, 12, 0.5, 0), Size=UDim2.new(0, 28, 0, 28), Name="AvatarImage"
-}
-
-, gV)_:Round(gY)_:Stroke(gY, Z.White, 0.4, 1.2)local function gZ(a0)if#a0<=3 then return a0 end;
-return a0:sub(1, 3).."***"end;
-local g_=_:Label(gV, {
-    Text="Veloria Hub User", TextColor3=Z.Text, TextSize=10, TextWrapped=true, TextTruncate=Enum.TextTruncate.AtEnd, TextYAlignment=Enum.TextYAlignment.Center, Position=UDim2.new(0, 50, 0, 0), Size=UDim2.new(0, math.max(30,fH-56), 1, 0), Name="WelcomeLabel"
-}
-
-)
- 
-local gFooterItems=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0), BackgroundTransparency=1, BorderSizePixel=0,
-    Position=UDim2.new(0.5, math.floor((fH+8-170)/2), 0, 0), Size=UDim2.new(1, -(fH+194), 1, 0),
-    Name="VLHFooterContent"
-}, gV)
-local gFooterLayout=_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, HorizontalAlignment=Enum.HorizontalAlignment.Center,
-    VerticalAlignment=Enum.VerticalAlignment.Center, SortOrder=Enum.SortOrder.LayoutOrder,
-    Padding=UDim.new(0, 8)
-}, gFooterItems)
-local footerApi={Frame=gFooterItems, Bar=gV}
-local function footerMakeItem(className, name, size)
-    local item=_:Create(className, {
-        Name=name or "VLHFooterItem", LayoutOrder=#gFooterItems:GetChildren()+1,
-        BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.X,
-        Size=size or UDim2.new(0,0,0,24)
-    }, gFooterItems)
-    return item
-end
-function footerApi:AddText(config, properties)
-    if type(config)~="table" then config={Text=tostring(config or ""), Properties=properties} end
-    local label=footerMakeItem("TextLabel",config.Name or "FooterText",UDim2.new(0,0,0,22))
-    label.Font=config.Bold and Enum.Font.GothamBold or Enum.Font.GothamMedium
-    label.Text=tostring(config.Text or "")
-    label.TextColor3=config.Color or Z.Sub
-    label.TextSize=tonumber(config.TextSize) or 10
-    label.TextXAlignment=Enum.TextXAlignment.Left
-    label.TextYAlignment=Enum.TextYAlignment.Center
-    label.AutomaticSize=Enum.AutomaticSize.X
-    label.Size=UDim2.new(0,0,0,22)
-    if type(config.Properties)=="table" then for key,value in pairs(config.Properties) do pcall(function() label[key]=value end) end end
-    return {Frame=label,Set=function(_,value) if label.Parent then label.Text=tostring(value) end end,
-        Destroy=function() if label.Parent then label:Destroy() end end}
-end
-function footerApi:AddBadge(config)
-    if type(config)~="table" then config={Text=tostring(config or "Badge")} end
-    local badge=_:Create("TextLabel", {
-        Name=config.Name or "FooterBadge", AutomaticSize=Enum.AutomaticSize.X,
-        Size=UDim2.new(0,0,0,22), BackgroundColor3=config.Background or Z.Panel,
-        BackgroundTransparency=tonumber(config.BackgroundTransparency) or 0.05,
-        BorderSizePixel=0, Font=Enum.Font.GothamBold, Text=tostring(config.Text or ""),
-        TextColor3=config.Color or Z.Text, TextSize=tonumber(config.TextSize) or 9,
-        LayoutOrder=#gFooterItems:GetChildren()+1
-    },gFooterItems)
-    _:Corner(badge,6)
-    _:Stroke(badge,config.BorderColor or Z.White,0.86,1)
-    _:Create("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},badge)
-    if type(config.Properties)=="table" then for key,value in pairs(config.Properties) do pcall(function()badge[key]=value end) end end
-    return {Frame=badge,Set=function(_,value)if badge.Parent then badge.Text=tostring(value)end end,
-        Destroy=function()if badge.Parent then badge:Destroy()end end}
-end
-function footerApi:AddButton(config)
-    if type(config)=="string" then config={Text=config} end
-    config=config or {}
-    local button=_:Create("TextButton", {
-        Name=config.Name or "FooterButton", AutoButtonColor=false,
-        AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0,0,0,26),
-        BackgroundColor3=config.Background or Z.Panel, BackgroundTransparency=tonumber(config.BackgroundTransparency) or 0.08,
-        BorderSizePixel=0, Font=Enum.Font.GothamBold, Text=tostring(config.Text or config.Title or "Action"),
-        TextColor3=config.Color or Z.Text, TextSize=tonumber(config.TextSize) or 10,
-        LayoutOrder=#gFooterItems:GetChildren()+1
-    },gFooterItems)
-    _:Corner(button,6)
-    _:Stroke(button,config.BorderColor or Z.White,0.86,1)
-    _:Create("UIPadding",{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)},button)
-    button.Activated:Connect(function() if type(config.Callback)=="function" then task.spawn(config.Callback) end end)
-    return {Frame=button,SetText=function(_,value)if button.Parent then button.Text=tostring(value)end end,
-        SetVisible=function(_,value)button.Visible=value==true end,
-        Destroy=function()if button.Parent then button:Destroy()end end}
-end
-function footerApi:AddIcon(icon, size)
-    local slot=footerMakeItem("Frame","FooterIconSlot",UDim2.new(0,tonumber(size)or 16,0,tonumber(size)or 16))
-    slot.AutomaticSize=Enum.AutomaticSize.None
-    local rendered=_:MakeIcon(slot,icon,{Size=UDim2.new(1,0,1,0),Color=Z.Sub,Name="FooterIcon"})
-    return {Frame=slot,SetIcon=function(self,value)
-        for _,child in ipairs(slot:GetChildren()) do child:Destroy() end
-        rendered=_:MakeIcon(slot,value,{Size=UDim2.new(1,0,1,0),Color=Z.Sub,Name="FooterIcon"})
-    end,Destroy=function()if slot.Parent then slot:Destroy()end end}
-end
-function footerApi:AddCustom(guiObject, properties)
-    if typeof(guiObject)~="Instance" or not guiObject:IsA("GuiObject") then return nil end
-    if type(properties)=="table" then for key,value in pairs(properties) do pcall(function()guiObject[key]=value end) end end
-    guiObject.LayoutOrder=#gFooterItems:GetChildren()+1
-    guiObject.Parent=gFooterItems
-    return guiObject
-end
-function footerApi:Clear()
-    for _,child in ipairs(gFooterItems:GetChildren()) do
-        if not child:IsA("UIListLayout") then child:Destroy() end
+    if not questData or getNumericAttribute("ReachStage") < 5 then
+        return
     end
-end
-function footerApi:SetVisible(value) gFooterItems.Visible=value~=false end
-function footerApi:SetBarBackground(color, transparency)
-    if typeof(color)=="Color3" then gV.BackgroundColor3=color end
-    if transparency~=nil then gV.BackgroundTransparency=math.clamp(tonumber(transparency) or 0,0,1) end
-end
-function footerApi:SetBarHeight(height)
-    height=math.clamp(tonumber(height) or 50,32,100)
-    gV.Size=UDim2.new(1,0,0,height)
-end
- 
-if type(ew.VLHFooter)=="string" and ew.VLHFooter~="" then
-    local text=ew.VLHFooter
-    local premiumPattern="([Pp][Rr][Ee][Mm][Ii][Uu][Mm])"
-    if string.find(text,premiumPattern) then
-         
-        local safe=text:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
-        safe=safe:gsub(premiumPattern,function(word)
-            return '<font color="#4DA6FF"><b>'..word..'</b></font>'
-        end)
-         
-        footerApi:AddBadge({Text=safe,Background=Color3.fromRGB(23,23,23),Properties={RichText=true,Font=Enum.Font.Arcade}})
-    else
-        footerApi:AddBadge({Text=text,Background=Color3.fromRGB(23,23,23),Properties={Font=Enum.Font.Arcade}})
-    end
-end
-if ew.Version~=nil and tostring(ew.Version)~="" then
-    footerApi:AddBadge({Text=tostring(ew.Version), Background=Color3.fromRGB(23,23,23)})
-end
- 
- 
-local VLHActiveDropdownClose=nil
-local appearanceOk,appearanceErr=pcall(function()
-    local selector=Instance.new("TextButton")
-    selector.Name="VLHAppearanceSelector"
-    selector.Text=""
-    selector.AutoButtonColor=false
-    selector.Active=true
-    selector.BackgroundColor3=Color3.fromRGB(9,9,9)
-    selector.BorderSizePixel=0
-    selector.AnchorPoint=Vector2.new(1,0.5)
-    selector.Position=UDim2.new(1,-34,0.5,0)
-    selector.Size=UDim2.fromOffset(142,30)
-    selector.ZIndex=70
-    local defaultLabel=Instance.new("TextLabel")
-    defaultLabel.Name="Default"
-    defaultLabel.Text="Default"
-    defaultLabel.Font=Enum.Font.GothamBold
-    defaultLabel.TextSize=10
-    defaultLabel.BackgroundColor3=Color3.fromRGB(9,9,9)
-    defaultLabel.BorderSizePixel=0
-    defaultLabel.Position=UDim2.fromOffset(2,2)
-    defaultLabel.Size=UDim2.new(0.5,-2,1,-4)
-    defaultLabel.ZIndex=71
-    local animeLabel=Instance.new("TextLabel")
-    animeLabel.Name="Anime"
-    animeLabel.Text="Anime"
-    animeLabel.Font=Enum.Font.GothamBold
-    animeLabel.TextSize=10
-    animeLabel.BackgroundColor3=Color3.fromRGB(9,9,9)
-    animeLabel.BorderSizePixel=0
-    animeLabel.Position=UDim2.new(0.5,0,0,2)
-    animeLabel.Size=UDim2.new(0.5,-2,1,-4)
-    animeLabel.ZIndex=71
-    defaultLabel.Parent=selector
-    animeLabel.Parent=selector
-    selector.Parent=gV
-    pcall(function()_:Corner(selector,14);_:Stroke(selector,Z.White,0.8,1);_:Corner(defaultLabel,12);_:Corner(animeLabel,12)end)
-    local function refreshSelector()
-        local isDefault=VLHAppearance=="Default"
-        defaultLabel.BackgroundColor3=isDefault and Color3.fromRGB(55,55,55) or Color3.fromRGB(9,9,9)
-        animeLabel.BackgroundColor3=not isDefault and Color3.fromRGB(55,55,55) or Color3.fromRGB(9,9,9)
-        defaultLabel.TextColor3=isDefault and Z.White or Z.Sub
-        animeLabel.TextColor3=not isDefault and Z.White or Z.Sub
-    end
-    VLHAppearanceSelectors[selector]=refreshSelector
-    local function selectAt(position)
-        if not position or not selector.Parent then return end
-        local pos,size=selector.AbsolutePosition,selector.AbsoluteSize
-        if size.X<=0 or size.Y<=0 or position.X<pos.X or position.X>=pos.X+size.X
-            or position.Y<pos.Y or position.Y>=pos.Y+size.Y then return end
-        VLHSetAppearance(position.X<pos.X+size.X/2 and "Default" or "Anime")
-    end
-    selector.Activated:Connect(function(input)
-        if input and input.Position then selectAt(input.Position)
-        else
-            local ok,position=pcall(function()return d:GetMouseLocation()end)
-            if ok then selectAt(position)end
-        end
-    end)
-    fR(d.InputBegan:Connect(function(input)
-        if fP or not fQ or not fZ.Visible or not selector.Parent or VLHActiveDropdownClose then return end
-        if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then selectAt(input.Position) end
-    end))
-    pcall(function()selector.Destroying:Connect(function()VLHAppearanceSelectors[selector]=nil end)end)
-    refreshSelector()
-end)
-if not appearanceOk then warn("[VLH] Appearance selector: "..tostring(appearanceErr)) end
- 
- 
- 
-local resizeEnabled=ew.Resizable~=false and ew.Resize~=false and ew.ResizeHandle~=false
-local resizeHandle=_:Create("TextButton", {
-    Name="VLHResizeHitbox", Text="", AutoButtonColor=false,
-    BackgroundTransparency=1, BorderSizePixel=0, Active=true,
-    AnchorPoint=Vector2.new(1,1), Position=UDim2.new(1,0,1,0),
-    Size=UDim2.fromOffset(28,28), Visible=resizeEnabled, ZIndex=90
-}, g0)
-local resizeDragging=false
-local resizeStartPointer=nil
-local resizeStartSize=nil
-local resizeStartPosition=nil
-local resizeActiveInput=nil
-local resizeAxis="both"
-local function clampWindowSize(width,height)
-    local camera=workspace.CurrentCamera
-    local viewport=camera and camera.ViewportSize or Vector2.new(1280,720)
-    local scale=math.max(ch,0.01)
-    local topLeft=fZ.AbsolutePosition
-    local maxWidth=math.max(520,(viewport.X-math.max(0,topLeft.X)-8)/scale)
-    local maxHeight=math.max(340,(viewport.Y-math.max(0,topLeft.Y)-8)/scale)
-    return Vector2.new(
-        math.clamp(width,520,math.min(1400,maxWidth)),
-        math.clamp(height,340,math.min(1000,maxHeight))
-    )
-end
-local function beginResize(input,axis)
-    if not resizeEnabled or resizeDragging then return end
-    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-        resizeDragging=true;resizeActiveInput=input;resizeAxis=axis
-        resizeStartPointer=Vector2.new(input.Position.X,input.Position.Y)
-        resizeStartSize=fZ.AbsoluteSize/math.max(ch,0.01)
-        resizeStartPosition=fZ.Position
-    end
-end
-resizeHandle.InputBegan:Connect(function(input)beginResize(input,"both")end)
-fR(d.InputChanged:Connect(function(input)
-    if not resizeDragging or not resizeStartPointer or not resizeStartSize or not resizeStartPosition then return end
-    if input.UserInputType~=Enum.UserInputType.MouseMovement and input.UserInputType~=Enum.UserInputType.Touch then return end
-    if input.UserInputType==Enum.UserInputType.Touch and input~=resizeActiveInput then return end
-    local pointer=Vector2.new(input.Position.X,input.Position.Y)
-    local delta=pointer-resizeStartPointer
-    local scale=math.max(ch,0.01)
-    local requestedWidth=resizeStartSize.X+(resizeAxis~="vertical" and delta.X/scale or 0)
-    local requestedHeight=resizeStartSize.Y+(resizeAxis~="horizontal" and delta.Y/scale or 0)
-    local size=clampWindowSize(requestedWidth,requestedHeight)
-     
-    if resizeAxis=="vertical" then size=Vector2.new(resizeStartSize.X,size.Y) end
-    if resizeAxis=="horizontal" then size=Vector2.new(size.X,resizeStartSize.Y) end
-    local width,height=math.floor(size.X),math.floor(size.Y)
-    fZ.Size=UDim2.fromOffset(width,height)
-    fZ.Position=UDim2.new(
-        resizeStartPosition.X.Scale,resizeStartPosition.X.Offset+(width-resizeStartSize.X)*scale*fZ.AnchorPoint.X,
-        resizeStartPosition.Y.Scale,resizeStartPosition.Y.Offset+(height-resizeStartSize.Y)*scale*fZ.AnchorPoint.Y
-    )
-end))
-fR(d.InputEnded:Connect(function(input)
-    if input==resizeActiveInput or (resizeActiveInput and resizeActiveInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseButton1) then
-        resizeDragging=false;resizeActiveInput=nil
-    end
-end))
-local h0=nil;
-local function h1(a0)gS=gR(a0)local co=gQ[gS]gV.Size=UDim2.new(1, 0, 0, co.Footer)gY.Size=UDim2.new(0, co.Avatar, 0, co.Avatar)g_.Position=UDim2.new(0, co.Avatar+22, 0, 0)g_.Size=UDim2.new(0, math.max(30,fH-co.Avatar-28), 1, 0)g_.TextSize=co.Text;
-gO.Size=UDim2.new(1, -4, 1, -44)end;
-local function h2(h3, h4)gT=h3==true;
-if tonumber(h4)then gU=math.clamp(tonumber(h4), 1, 30)end;
-if h0 then pcall(function()h0:Cancel()end)h0=nil end;
-if gT then gV.BackgroundTransparency=0.1;
-gW.Enabled=true;
-gW.Rotation=0;
-gX.Visible=true;
-g_.TextColor3=Z.White;
-g_.TextStrokeColor3=Z.Black;
-g_.TextStrokeTransparency=0.3;
-h0=fS(gW, {
-    Rotation=360
-}
 
-, gU)else gV.BackgroundTransparency=0.93;
-gW.Enabled=false;
-gX.Visible=false;
-g_.TextColor3=Z.Text;
-g_.TextStrokeTransparency=1 end end;
-h1(gS)if gT then h2(true)end;
-task.spawn(function()local k, z=pcall(function()return a:GetUserThumbnailAsync(i.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)end)if k and z then gY.Image=z end end)local h5=_:Create("Frame", {
-    BackgroundColor3=Color3.fromRGB(14, 14, 14), BackgroundTransparency=0, BorderSizePixel=0, ClipsDescendants=true,
-    AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 5, 1, -96), Size=UDim2.new(0, fH-4, 0, 0),
-    Visible=false, ZIndex=20, Name="SearchPopup"
-}
+    local count3 = 0
 
-, g0)_:Corner(h5, 8)_:Stroke(h5, Z.White, 0.75, 1)_:Create("UIListLayout", {
-    Padding=UDim.new(0, 0), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, h5)local function h6(fF, h7, h8, h9, ha, hb)if fF==""then return end;
-table.insert(fM, {
-    Title=fF, Subtitle=h8 or"", TargetFrame=h7, SelectTab=h9, EnsureOpen=ha, ScrollFrame=hb
-}
-
-)end;
-local function hc()for I,
-l in pairs(h5:GetChildren())do if l.Name=="ResultRow"then l:Destroy()end end end;
-local function hd()h5.Visible=false;
-h5.Size=UDim2.new(0, fH-4, 0, 0)gO.Visible=true;
-hc()end;
-local function he(hf, hg)task.wait(0.15)if not(hf and hg and hf.Parent and hg.Parent)then return end;
-local hh=hg.AbsolutePosition.Y-hf.AbsolutePosition.Y+hf.CanvasPosition.Y;
-_:Tween(hf, 0.35, {
-    CanvasPosition=Vector2.new(0, math.max(hh-20, 0))
-}
-
-)end;
-local function hi(ds)ds=string.lower(ds)hd()if ds==""then return end;
-local hj= {}
-
-for I,
-Q in ipairs(fM)do if Q.TargetFrame and Q.TargetFrame.Parent and string.find(string.lower(Q.Title), ds, 1, true)then table.insert(hj, Q)if#hj>=8 then break end end end;
-if#hj==0 then return end;
-gO.Visible=false;
-for P,
-hk in ipairs(hj)do local e2=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=Z.White, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=P, Size=UDim2.new(1, 0, 0, 34), Name="ResultRow"
-}
-
-, h5)if P<#hj then _:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, Position=UDim2.new(0, 8, 1, 0), Size=UDim2.new(1, -16, 0, 1), Name="Divider"
-}
-
-, e2)end;
-local eN=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0, 3, 0.5, -6), Size=UDim2.new(0, 2, 0, 12), Name="RA"
-}
-
-, e2)_:Round(eN)_:Label(e2, {
-    Text=hk.Title, TextColor3=Z.White, TextSize=11, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 11, 0, 4), Size=UDim2.new(1, -14, 0, 14), Name="RT"
-}
-
-)_:Label(e2, {
-    Font=Enum.Font.Gotham, Text=hk.Subtitle, TextColor3=Z.Sub, TextSize=9, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 11, 0, 18), Size=UDim2.new(1, -14, 0, 11), Name="RS"
-}
-
-)e2.MouseEnter:Connect(function()_:Tween(e2, 0.12, {
-    BackgroundTransparency=0.92
-}
-
-)end)e2.MouseLeave:Connect(function()_:Tween(e2, 0.12, {
-    BackgroundTransparency=1
-}
-
-)end)e2.Activated:Connect(function()gK.Text=""hd()if hk.SelectTab then hk.SelectTab()end;
-task.spawn(function()task.wait(0.1)if hk.EnsureOpen then hk.EnsureOpen()end;
-if hk.ScrollFrame and hk.TargetFrame then he(hk.ScrollFrame, hk.TargetFrame)end;
-task.wait(0.3)if hk.TargetFrame then _:Highlight(hk.TargetFrame)end end)end)end;
-h5.Size=UDim2.new(0, fH-4, 0, math.min(#hj*34, 200))h5.Visible=true end;
-gK:GetPropertyChangedSignal("Text"):Connect(function()hi(gK.Text)end)local hl=ew.Bubble or ew.BubbleIcon or ew.FloatIcon or ew.OpenIcon;
-local hm=56;
-local hn=VLH_FLOAT_ICON local ho=nil local hp="Draggable"local hq=nil;
-local hr=Vector2.new(0, 0)local function hs(a_)local av=string.lower(tostring(a_ or""))if av=="topbar"or av=="topbarplus"or av=="roblox"or av=="roblox topbar"then return"Topbar"end;
-return"Draggable"end;
-if type(ew.BubbleType)=="string"then hp=hs(ew.BubbleType)end;
-if type(hl)=="table"then
-hm=tonumber(hl.Size)or hm;
-if typeof(hl.Position)=="UDim2"then ho=hl.Position end;
-if hl.Type~=nil then hp=hs(hl.Type)end;
-if hl.Title~=nil then hq=tostring(hl.Title)end;
-if typeof(hl.Offset)=="Vector2"then hr=hl.Offset end end;
- 
- 
-if not ho then ho=UDim2.new(0, 32, 0.5, -math.floor(hm/2)) end;
-local ht=_:Create("TextButton", {
-    Name="OpenClose", Text="", AutoButtonColor=false,
-    BackgroundColor3=Color3.fromRGB(5, 5, 5), BackgroundTransparency=0,
-    BorderSizePixel=0, Position=ho, Size=UDim2.new(0, hm, 0, hm),
-    Visible=true, ZIndex=150, ClipsDescendants=false
-}
-
-, fX)local hw=nil;
-local hx=hn;
-local hy=function()end;
-local function hz(g8)g8=VLH_FLOAT_ICON;hx=g8;
-hy()if hw then hw:Destroy()end;
-hw=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=false, Size=UDim2.new(1, 0, 1, 0), ZIndex=151, Name="BubbleContent"
-}
-
-, ht)local ek=_:MakeIcon(hw, g8, {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, math.floor(hm*0.52), 0, math.floor(hm*0.52)), Color=Z.White, ZIndex=151, Name="BubbleIcon"
-}
-
-)if not ek then ek=_:MakeIcon(hw, VLH_FLOAT_ICON, {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, math.floor(hm*0.52), 0, math.floor(hm*0.52)), Color=Z.White, ZIndex=151, Name="BubbleIcon"
-}
-
-)elseif ek.Kind=="image"then ek.Instance.AnchorPoint=Vector2.new(0, 0)ek.Instance.Position=UDim2.new(0, 0, 0, 0)ek.Instance.Size=UDim2.new(1, 0, 1, 0)ek.Image.ScaleType=Enum.ScaleType.Fit end end;
-hz(hn)
- 
-_:Corner(ht,7)
-_:Stroke(ht,Color3.fromRGB(95,95,95),0.35,1)
-ht.MouseEnter:Connect(function() ht.BackgroundTransparency=0 end)
-ht.MouseLeave:Connect(function() ht.BackgroundTransparency=0 end)
-local function hA()local hB=fX.AbsoluteSize;
-local aw,
-hC=ht.AbsolutePosition,
-ht.AbsoluteSize;
-if hB.X<=0 or hB.Y<=0 then return end;
-local bc=math.clamp(aw.X, 0, math.max(hB.X-hC.X, 0))-aw.X;
-local bd=math.clamp(aw.Y, 0, math.max(hB.Y-hC.Y, 0))-aw.Y;
-if bc~=0 or bd~=0 then local bO=ht.Position;
-ht.Position=UDim2.new(bO.X.Scale, bO.X.Offset+bc, bO.Y.Scale, bO.Y.Offset+bd)end end;
-local hD,
-hE,
-hF,
-hG=false,
-nil,
-nil,
-false;
-ht.InputBegan:Connect(function(P)if P.UserInputType==Enum.UserInputType.Touch or P.UserInputType==Enum.UserInputType.MouseButton1 then hD=true;
-hG=false;
-hE=P.Position;
-hF=ht.Position;
-P.Changed:Connect(function()if P.UserInputState==Enum.UserInputState.End then hD=false end end)end end)fR(d.InputChanged:Connect(function(P)if hD and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then local aq=P.Position-hE;
-if math.abs(aq.X)+math.abs(aq.Y)>6 then hG=true end;
-if hG then ht.Position=UDim2.new(hF.X.Scale, hF.X.Offset+aq.X, hF.Y.Scale, hF.Y.Offset+aq.Y)hA()end end end))local hH=function()end;
-local function hI(eP)if fP then return end;
-fQ=eP;
-if not eP and VLHActiveDropdownClose then VLHActiveDropdownClose() end
-hH()if eP then ht.Visible=hp=="Draggable";
-fZ.Visible=true;
-_:Tween(f_, 0.3, {
-    Scale=ch
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)else _:Tween(f_, 0.1, {
-    Scale=ch
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)task.delay(0.1, function()if fP or fQ then return end;
-fZ.Visible=false;
-ht.Visible=hp=="Draggable"end)end end;
-local hJ,
-hK,
-hL,
-hM,
-hN,
-hO=nil,
-nil,
-nil,
-nil,
-nil,
-nil;
-local hP,
-hQ=nil,
-nil;
-local hR=Color3.fromRGB(18, 18, 21)local hS=Color3.fromRGB(46, 46, 52)local function hT()local dW,
-dY,
-af=164,
-0,
-58;
-local aX,
-hU=pcall(function()return h.TopbarInset end)if aX and typeof(hU)=="Rect"and hU.Width>0 and hU.Height>0 then dW,
-dY,
-af=hU.Min.X,
-hU.Min.Y,
-hU.Height end;
-return dW,
-dY,
-af end;
-local function hV()local aX,
-hW=pcall(function()return i:FindFirstChildOfClass("PlayerGui")end)if not aX or not hW then return nil end;
-local hX=nil;
-for I,
-hY in ipairs(hW:GetChildren())do if hY:IsA("ScreenGui")and hY~=fX then local hZ=hY:FindFirstChild("Holders")local h_=hZ and hZ:FindFirstChild("Left")if h_ and h_:IsA("GuiObject")then local i0=h_:FindFirstChildWhichIsA("UIListLayout")if i0 and i0.SortOrder==Enum.SortOrder.LayoutOrder then if hY.Name=="TopbarStandard"then return h_ end;
-hX=hX or h_ end end end end;
-return hX end;
-local function i1()local i2=70;
-local aX,
-hU=pcall(function()return h.TopbarInset end)if aX and typeof(hU)=="Rect"and hU.Height>0 then i2=hU.Max.Y+12 end;
-local i3=h:GetGuiInset()local d3= {}
-
-local function i4(i5)local i6=i5.IgnoreGuiInset and Vector2.new(0, 0)or i3;
-for I,
-aH in ipairs(i5:GetDescendants())do if aH:IsA("GuiObject")and aH.Visible then local hC=aH.AbsoluteSize;
-if hC.X>=24 and hC.X<=700 and hC.Y>=24 and hC.Y<=80 then local i7=aH.BackgroundTransparency<0.95 or aH:IsA("ImageLabel")or aH:IsA("ImageButton")or aH:IsA("TextLabel")or aH:IsA("TextButton")if i7 then local aw=aH.AbsolutePosition+i6;
-if aw.Y>=-4 and aw.Y+hC.Y<=i2 then table.insert(d3, {
-    L=aw.X, R=aw.X+hC.X, T=aw.Y, H=hC.Y
-}
-
-)end end end end end end;
-local hW=i:FindFirstChildOfClass("PlayerGui")if hW then for I,
-hY in ipairs(hW:GetChildren())do if hY:IsA("ScreenGui")and hY.Enabled and hY~=fX and hY~=hJ then i4(hY)end end end;
-local i8,
-i9=pcall(function()return game:GetService("CoreGui"):FindFirstChild("TopBarApp")end)if i8 and i9 and i9:IsA("ScreenGui")and i9.Enabled then i4(i9)end;
-if#d3==0 then return nil end;
-local ia=0;
-local ib=true;
-local ic=0;
-while ib and ic<40 do ib=false;
-ic=ic+1;
-for I,
-fl in ipairs(d3)do if fl.L<=ia+20 and fl.R>ia then ia=fl.R;
-ib=true end end end;
-if ia<=0 then return nil end;
-local id,
-ie=nil,
-0;
-for I,
-fl in ipairs(d3)do if fl.R<=ia and fl.H>=30 and fl.H>ie then id=fl.T;
-ie=fl.H end end;
-local cP=hK and hK.AbsoluteSize.X>0 and hK.AbsoluteSize.X or 150;
-local at=ia+12;
-for I=1,
-8 do local fy=false;
-for I,
-fl in ipairs(d3)do if fl.L<at+cP and fl.R>at then at=fl.R+12;
-fy=true end end;
-if not fy then break end end;
-return at,
-id,
-ie end;
-local function ig()if not hK or fP then return end;
-if hP and hK.Parent==hP then local ih=0;
-for I,
-aN in ipairs(hP:GetChildren())do if aN~=hK and aN:IsA("GuiObject")and aN.Visible and aN.AbsoluteSize.Y>20 then ih=math.max(ih, aN.AbsoluteSize.Y)end end;
-hK.Size=UDim2.new(0, 0, 0, math.clamp(ih>0 and ih or 44, 28, 56))return end;
-local at,
-au,
-cQ=nil,
-nil,
-nil;
-local ii,
-ij,
-ik,
-il=pcall(i1)if ii and ij then at,
-au,
-cQ=ij,
-ik,
-il end;
-if not at then local dW,
-dY,
-af=hT()cQ=44;
-at=dW+8;
-au=dY+math.max(af-cQ-2, 4)end;
-cQ=math.clamp(cQ and cQ>0 and cQ or 44, 28, 56)au=au or 12;
-hK.Size=UDim2.new(0, 0, 0, cQ)hK.Position=UDim2.new(0, math.floor(at+hr.X+0.5), 0, math.floor(au+hr.Y+0.5))end;
-local function im()if not hK or not hJ or fP then return end;
-local ej=hV()if hQ then hQ:Disconnect()hQ=nil end;
-if ej then hP=ej;
-hK.LayoutOrder=100000;
-hK.Parent=ej;
-hQ=ej:GetPropertyChangedSignal("AbsoluteSize"):Connect(ig)else hP=nil;
-hK.Parent=hJ end;
-ig()end;
-hy=function()if not hN then return end;
-if hO then pcall(function()hO.Destroy()end)hO=nil end;
-hO=_:MakeIcon(hN, hx, {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 22, 0, 22), Color=Z.White, Name="TopbarIcon"
-}
-
-)if not hO then hO=_:MakeIcon(hN, "hub", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 22, 0, 22), Color=Z.White, Name="TopbarIcon"
-}
-
-)end;
-if hO and hO.Kind=="image"then hO.Instance.AnchorPoint=Vector2.new(0, 0)hO.Instance.Position=UDim2.new(0, 0, 0, 0)hO.Instance.Size=UDim2.new(1, 0, 1, 0)hO.Image.ScaleType=Enum.ScaleType.Fit end end;
-hH=function()if hL then hL.Transparency=fQ and 0.6 or 1 end;
-if hK then hK.BackgroundColor3=fQ and hS or hR end end;
-local function io()if hJ then return end;
-hJ=_:Create("ScreenGui", {
-    Name="VLHTopbar", ZIndexBehavior=Enum.ZIndexBehavior.Sibling, ResetOnSpawn=false, IgnoreGuiInset=true, DisplayOrder=99
-}
-
-, _:GetGuiParent())hK=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AutomaticSize=Enum.AutomaticSize.X, BackgroundColor3=fQ and hS or hR, BackgroundTransparency=0.15, BorderSizePixel=0, ClipsDescendants=false, Size=UDim2.new(0, 0, 0, 44), Name="VLHTopbarButton"
-}
-
-, hJ)_:Round(hK)hL=_:Stroke(hK, Z.White, fQ and 0.6 or 1, 1)pcall(function()hL.BorderStrokePosition=Enum.BorderStrokePosition.Inner end)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 13), PaddingRight=UDim.new(0, 16)
-}
-
-, hK)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, VerticalAlignment=Enum.VerticalAlignment.Center, SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 8)
-}
-
-, hK)hN=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=1, Size=UDim2.new(0, 22, 0, 22), Name="IconSlot"
-}
-
-, hK)hM=_:Label(hK, {
-    Font=Enum.Font.GothamMedium, Text=hq or fF, TextColor3=Z.White, TextSize=16, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 0, 22), LayoutOrder=2, Name="Title"
-}
-
-)hK.Activated:Connect(function()hI(not fQ)end)hy()pcall(function()fR(h:GetPropertyChangedSignal("TopbarInset"):Connect(ig))end)pcall(function()local ip=workspace.CurrentCamera;
-if ip then fR(ip:GetPropertyChangedSignal("ViewportSize"):Connect(ig))end end)pcall(function()local hW=i:FindFirstChildOfClass("PlayerGui")if hW then fR(hW.ChildAdded:Connect(function(gf)if gf:IsA("ScreenGui")then task.delay(0.6, im)end end))end end)fR(hK.AncestryChanged:Connect(function()if not fP and not hK:IsDescendantOf(game)then task.defer(im)end end))im()task.delay(1.5, im)task.spawn(function()local iq= {
-    0.3, 0.8, 1.5
-}
-
-local aJ=0;
-while not fP do aJ=aJ+1;
-task.wait(iq[aJ]or 2)if fP then break end;
-if hp=="Topbar"and hK and hJ and hJ.Enabled then pcall(ig)end end end)end;
-local function ir(is)hp=hs(is)if hp=="Topbar"then io()hJ.Enabled=true;
-hK.Visible=true;
-ht.Visible=false;
-ig()task.defer(ig)hH()else if hJ then hJ.Enabled=false;
-hK.Visible=false end;
- 
-ht.Visible=not fP end end;
-ir(hp)ht.Activated:Connect(function()
-    if hG then hG=false; return end
-    hI(not fQ)
-end)gC.Activated:Connect(function()ar(gC)hI(false)end)fR(d.InputBegan:Connect(function(it, iu)if iu then return end;
-if it.KeyCode==fJ then hI(not fQ)end end))local iv,
-iw,
-ix=false,
-nil,
-nil;
-ci.InputBegan:Connect(function(P)if P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch then iv=true;
-iw=P.Position;
-ix=fZ.Position;
-P.Changed:Connect(function()if P.UserInputState==Enum.UserInputState.End then iv=false end end)end end)fR(d.InputChanged:Connect(function(P)if iv and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then local aq=P.Position-iw;
-fZ.Position=UDim2.new(ix.X.Scale, ix.X.Offset+aq.X, ix.Y.Scale, ix.Y.Offset+aq.Y)end end))fR(d.InputEnded:Connect(function(P)if P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch then iv=false;
-hD=false end end))local iy=_:Create("Frame", {
-    Active=true, BackgroundColor3=Z.Black, BackgroundTransparency=0.45, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Visible=false, ZIndex=49, Name="ExitBackdrop"
-}
-
-, g0)local iz=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Color3.fromRGB(20, 20, 20), BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 230, 0, 104), Visible=false, ZIndex=50, Name="ExitConfirm"
-}
-
-, g0)_:Corner(iz, 10)_:Stroke(iz, Z.White, 0.6, 1)local iA=_:Create("UIScale", {
-    Scale=1
-}
-
-, iz)_:Label(iz, {
-    Text="Close Window", TextColor3=Z.White, TextSize=13, TextXAlignment=Enum.TextXAlignment.Center, Size=UDim2.new(1, 0, 0, 32), Name="ExitTitle"
-}
-
-)_:Label(iz, {
-    Font=Enum.Font.Gotham, Text="WANT TO CLOSE THIS SCRIPT?", TextColor3=Z.Sub, TextSize=10, TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Center, TextYAlignment=Enum.TextYAlignment.Center, Position=UDim2.new(0, 10, 0, 32), Size=UDim2.new(1, -20, 0, 20), Name="ExitDesc"
-}
-
-)local iB=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text="Cancel", TextColor3=Z.Text, TextSize=11, AutoButtonColor=false, BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, 12, 1, -38), Size=UDim2.new(0.5, -18, 0, 28), Name="CancelButton"
-}
-
-, iz)_:Corner(iB, 7)_:Stroke(iB, Z.White, 0.8, 1)local iC=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text="Close", TextColor3=Z.White, TextSize=11, AutoButtonColor=false, BackgroundColor3=Z.Red, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0.5, 6, 1, -38), Size=UDim2.new(0.5, -18, 0, 28), Name="ExitButton"
-}
-
-, iz)_:Corner(iC, 7)iC.MouseEnter:Connect(function()_:Tween(iC, 0.15, {
-    BackgroundColor3=Z.RedHover
-}
-
-)end)iC.MouseLeave:Connect(function()_:Tween(iC, 0.2, {
-    BackgroundColor3=Z.Red
-}
-
-)end)local iD=false;
-local function iE()if iD then return end;
-iD=true;
-iy.BackgroundTransparency=1;
-iA.Scale=0.8;
-iy.Visible=true;
-iz.Visible=true;
-_:Tween(iy, 0.2, {
-    BackgroundTransparency=0.45
-}
-
-)_:Tween(iA, 0.25, {
-    Scale=1
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)end;
-local function iF()_:Tween(iy, 0.15, {
-    BackgroundTransparency=1
-}
-
-)local iG=_:Tween(iA, 0.15, {
-    Scale=0.85
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)iG.Completed:Wait()iz.Visible=false;
-iy.Visible=false;
-iD=false end;
-local function iH()if fP then return end;
-fP=true;
-eq.Unloaded=true;
-for I,
-p in ipairs(fN)do pcall(function()p:Disconnect()end)end;
-for I,
-n in ipairs(fO)do pcall(function()n:Cancel()end)end;
-pcall(function()fX:Destroy()end)if hK then pcall(function()hK:Destroy()end)end;
-if hJ then pcall(function()hJ:Destroy()end)end end;
-iB.Activated:Connect(function()ar(iB)task.spawn(iF)end)iC.Activated:Connect(function()ar(iC)task.spawn(function()iF()iH()end)end)gB.Activated:Connect(function()ar(gB)iE()end)function fL:Destroy()iH()end;
-function fL:Toggle()hI(not fQ)end;
-function fL:SetOpen(eP)hI(eP==true)end;
-local iI= {}
-
-local iJ=nil;
-local iK=0;
-local iL= {}
-
-local iM=2;
-local activeTabGroup=nil
-function fL:AddTabDivider(iN)iK=iK+1;
-local iO=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=iK, Size=UDim2.new(1, 0, 0, 26), Name="TabDivider"
-}
-
-, activeTabGroup and activeTabGroup.Holder or gO)_:Label(iO, {
-    Font=Enum.Font.GothamBold, Text=string.upper(tostring(iN or"")), TextColor3=Z.Sub, TextSize=10, Position=UDim2.new(0, 8, 0, 6), Size=UDim2.new(1, -8, 0, 12), Name="DividerLabel"
-}
-
-)return iO end;
-
- 
- 
- 
- 
-local function normalizeVLHTabConfig(config, icon)
-    if type(config) == "string" then
-        return {Name=config, Icon=icon or ""}
-    end
-    if type(config) ~= "table" then
-        return {Name="Tab", Icon=icon or ""}
-    end
-    if icon ~= nil and config.Icon == nil and config[2] == nil then
-        local copy={}
-        for key,value in pairs(config) do copy[key]=value end
-        copy.Icon=icon
-        return copy
-    end
-    return config
-end
-
-local tabGroups={}
-function fL:AddTabGroup(name, options)
-    options=type(options)=="table" and options or {}
-    name=tostring(name or options.Name or "Group")
-    iK=iK+1
-    local groupFrame=_:Create("Frame", {
-        BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y,
-        Size=UDim2.new(1,0,0,0), LayoutOrder=iK, Name="VLHTabGroup_"..name
-    }, gO)
-    _:Create("UIListLayout", {
-        FillDirection=Enum.FillDirection.Vertical, SortOrder=Enum.SortOrder.LayoutOrder,
-        Padding=UDim.new(0,2)
-    }, groupFrame)
-    local header=_:Create("TextButton", {
-        Text="", AutoButtonColor=false, BackgroundTransparency=1, BorderSizePixel=0,
-        Size=UDim2.new(1,0,0,25), LayoutOrder=1, Name="GroupHeader"
-    }, groupFrame)
-    local title=_:Label(header, {
-        Font=Enum.Font.GothamMedium, Text=name, TextColor3=options.Color or Z.Sub,
-        TextSize=11, TextTruncate=Enum.TextTruncate.AtEnd,
-        Position=UDim2.new(0,9,0,0), Size=UDim2.new(1,-30,1,0), Name="GroupTitle"
-    })
-    local collapsible=options.Collapsible~=false
-    local arrow
-    if collapsible then
-        arrow=_:MakeIcon(header,"chevron-down",{
-            AnchorPoint=Vector2.new(1,0.5), Position=UDim2.new(1,-9,0.5,0),
-            Size=UDim2.new(0,13,0,13), Color=Z.Sub, Name="GroupArrow"
-        })
-    end
-    local holder=_:Create("Frame", {
-        BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y,
-        Size=UDim2.new(1,0,0,0), LayoutOrder=2, Name="GroupTabs"
-    }, groupFrame)
-    _:Create("UIListLayout", {
-        FillDirection=Enum.FillDirection.Vertical, SortOrder=Enum.SortOrder.LayoutOrder,
-        Padding=UDim.new(0,3)
-    }, holder)
-    local group={Name=name,Frame=groupFrame,Header=header,Holder=holder,Collapsed=options.Collapsed==true}
-    function group:SetCollapsed(value)
-        if not collapsible then return end
-        self.Collapsed=value==true
-        holder.Visible=not self.Collapsed
-        if arrow and arrow.Instance then
-            arrow.Instance.Rotation=self.Collapsed and 0 or 180
+    for _, value14 in pairs(questData.Slots) do
+        if type(value14) == "table" and isQuestComplete(value14) then
+            count3 = count3 + 1
         end
     end
-    function group:Expand() self:SetCollapsed(false) end
-    function group:Collapse() self:SetCollapsed(true) end
-    function group:Toggle() self:SetCollapsed(not self.Collapsed) end
-    function group:AddTab(config, icon)
-        local previous=activeTabGroup
-        activeTabGroup=self
-        local tab=fL:AddTab(normalizeVLHTabConfig(config, icon))
-        activeTabGroup=previous
-        return tab
-    end
-    function group:AddDivider(text)
-        local label=_:Label(holder, {
-            Font=Enum.Font.Gotham, Text=tostring(text or ""), TextColor3=Z.Sub,
-            TextSize=9, Position=UDim2.new(0,10,0,0), Size=UDim2.new(1,-10,0,18),
-            Name="GroupDivider"
-        })
-        label.LayoutOrder=#holder:GetChildren()+1
-        return label
-    end
-    if collapsible then
-        header.Activated:Connect(function() group:Toggle() end)
-        header.MouseEnter:Connect(function() title.TextColor3=Z.Text end)
-        header.MouseLeave:Connect(function() title.TextColor3=options.Color or Z.Sub end)
-    end
-    group:SetCollapsed(options.Collapsed==true)
-    activeTabGroup=group
-    tabGroups[name]=group
-    return group
-end
-function fL:ClearTabGroup()
-    activeTabGroup=nil
-end
-function fL:GetTabGroup(name)
-    return tabGroups[tostring(name)]
-end
- 
- 
-fL.AddCategory=fL.AddTabGroup
-fL.Category=fL.AddTabGroup
-fL.VLHCategory=fL.AddTabGroup
-fL.VLHAddCategory=fL.AddTabGroup
-fL.VLHAddTabGroup=fL.AddTabGroup
-fL.VLHTabGroup=fL.AddTabGroup
-function fL:SelectTab(e9)for P,
-c3 in ipairs(iI)do if c3.Name==e9 or P==e9 then return c3.Select()~=false end end;
-return false end;
-function fL:Dialog(iP)if fP then return end;
-if type(iP)=="string"then iP= {
-    Content=iP
-}
 
-end;
-iP=iP or {}
+    local claimedQuestCount = tonumber(questData.Claimed) or 0
 
-local iQ=tostring(iP.Title or iP[1]or"Notice")local iR=tostring(iP.Content or iP[2]or"")local iS=iP.Buttons or iP[3]if type(iS)~="table"or#iS==0 then iS= {
-        {
-        "OK"
-    }
-}
+    if claimedQuestCount < count3 then
+        fireRemote("Bounty", "Reward", claimedQuestCount + 1)
 
-end;
-local eI=g:GetTextSize(iR, 11, _.FontMode=="Minecraft" and Enum.Font.Arcade or Enum.Font.Gotham, Vector2.new(206, 1000))local iT=34+eI.Y+12+28+12;
-fZ.ZIndex=100;
-local iU=_:Create("Frame", {
-    Active=true, BackgroundColor3=Z.Black, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=59, Name="DialogBackdrop"
-}
+        local questClaimConfirmed = waitUntil(function()
+            local updatedQuests = getDailyQuests()
+            return updatedQuests and (tonumber(updatedQuests.Claimed) or 0) > claimedQuestCount
+        end, 3)
 
-, g0)local iV=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Color3.fromRGB(20, 20, 20), BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 230, 0, iT), ZIndex=60, Name="DialogFrame"
-}
+        appendLog(
+            "Claim quest reward %d: %s",
+            claimedQuestCount + 1,
+            questClaimConfirmed and "OK" or "UNCHANGED"
+        )
 
-, g0)_:Corner(iV, 10)_:Stroke(iV, Z.White, 0.6, 1)local iW=_:Create("UIScale", {
-    Scale=0.85
-}
-
-, iV)_:Tween(iU, 0.2, {
-    BackgroundTransparency=0.45
-}
-
-)_:Tween(iW, 0.25, {
-    Scale=1
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)_:Label(iV, {
-    Text=iQ, TextColor3=Z.White, TextSize=13, TextXAlignment=Enum.TextXAlignment.Center, Size=UDim2.new(1, 0, 0, 30), Name="DialogTitle"
-}
-
-)_:Label(iV, {
-    Font=Enum.Font.Gotham, Text=iR, TextColor3=Z.Sub, TextSize=11, TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Center, TextYAlignment=Enum.TextYAlignment.Top, Position=UDim2.new(0, 12, 0, 32), Size=UDim2.new(1, -24, 0, eI.Y+2), Name="DialogText"
-}
-
-)local iX=false;
-local function iY()if iX then return end;
-iX=true;
-_:Tween(iU, 0.15, {
-    BackgroundTransparency=1
-}
-
-)local iG=_:Tween(iW, 0.15, {
-    Scale=0.85
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)iG.Completed:Wait()iU:Destroy()iV:Destroy()if not fP then fZ.ZIndex=1 end end;
-local aY=#iS;
-local e2=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 12, 1, -40), Size=UDim2.new(1, -24, 0, 28), Name="DialogButtons"
-}
-
-, iV)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 6)
-}
-
-, e2)for P,
-c5 in ipairs(iS)do local iZ=tostring(c5[1]or c5.Name or"OK")local i_=c5[2]or c5.Callback;
-local j0=c5.Danger==true or c5[3]==true;
-local as=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text=iZ, TextColor3=j0 and Z.White or Z.Text, TextSize=11, AutoButtonColor=false, BackgroundColor3=j0 and Z.Red or Z.White, BackgroundTransparency=j0 and 0 or 0.9, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=P, Size=UDim2.new(1/aY, -math.ceil(6*(aY-1)/aY), 0, 28), Name="DialogButton_"..iZ
-}
-
-, e2)_:Corner(as, 7)if not j0 then _:Stroke(as, Z.White, 0.8, 1)end;
-as.Activated:Connect(function()ar(as)if i_ then task.spawn(i_)end;
-task.spawn(iY)end)end;
-return {
-    Close=function()task.spawn(iY)end
-}
-
-end;
-function fL:SetScale(j1)ch=math.clamp(tonumber(j1)or ch, 0.5, 1.5)if fQ and not fP then _:Tween(f_, 0.2, {
-    Scale=ch
-}
-
-)end;
-for I,
-j2 in ipairs(iL)do pcall(j2)end end;
-function fL:SetWindowSize(size)
-    if typeof(size)=="UDim2" then
-        fZ.Size=size
-        return true
-    elseif typeof(size)=="Vector2" then
-        local clamped=clampWindowSize(size.X,size.Y)
-        fZ.Size=UDim2.fromOffset(clamped.X,clamped.Y)
-        return true
-    end
-    return false
-end
-function fL:SetResizable(value)
-    resizeEnabled=value~=false
-    resizeHandle.Visible=resizeEnabled
-    if not resizeEnabled then resizeDragging=false;resizeActiveInput=nil end
-    return resizeEnabled
-end
-function fL:GetWindowSize()
-    return fZ.AbsoluteSize
-end
-local function j3(aN)local cg,
-hY,
-c5=aN.R,
-aN.G,
-aN.B;
-local aB,
-gC=math.max(cg, hY, c5),
-math.min(cg, hY, c5)local aH=aB-gC;
-local cQ=0;
-if aH>0 then if aB==cg then cQ=(hY-c5)/aH%6 elseif aB==hY then cQ=(c5-cg)/aH+2 else cQ=(cg-hY)/aH+4 end;
-cQ=cQ/6 end;
-return cQ,
-aB==0 and 0 or aH/aB,
-aB end;
-local function j4(cQ, aP, a_)cQ=cQ%1;
-local aJ=math.floor(cQ*6)local d5=cQ*6-aJ;
-local co,
-j5,
-c3=a_*(1-aP),
-a_*(1-d5*aP),
-a_*(1-(1-d5)*aP)aJ=aJ%6;
-local cg,
-hY,
-c5;
-if aJ==0 then cg,
-hY,
-c5=a_,
-c3,
-co elseif aJ==1 then cg,
-hY,
-c5=j5,
-a_,
-co elseif aJ==2 then cg,
-hY,
-c5=co,
-a_,
-c3 elseif aJ==3 then cg,
-hY,
-c5=co,
-j5,
-a_ elseif aJ==4 then cg,
-hY,
-c5=c3,
-co,
-a_ else cg,
-hY,
-c5=a_,
-co,
-j5 end;
-return Color3.new(math.clamp(cg, 0, 1), math.clamp(hY, 0, 1), math.clamp(c5, 0, 1))end;
-local function j6(aN)return string.format("#%02X%02X%02X", math.floor(aN.R*255+0.5), math.floor(aN.G*255+0.5), math.floor(aN.B*255+0.5))end;
-local function j7(cR)cR=string.gsub(tostring(cR), "%s", "")local j8=string.match(cR, "^#?(%x%x%x%x%x%x)$")if not j8 then local j9=string.match(cR, "^#?(%x%x%x)$")if j9 then j8=string.gsub(j9, "%x", function(ja)return ja..ja end)end end;
-if not j8 then return nil end;
-return Color3.fromRGB(tonumber(string.sub(j8, 1, 2), 16), tonumber(string.sub(j8, 3, 4), 16), tonumber(string.sub(j8, 5, 6), 16))end;
-local function jb(fc)if typeof(fc)=="Color3"then return fc end;
-if type(fc)=="string"then return j7(fc)end;
-if type(fc)=="table"and#fc>=3 then return Color3.fromRGB(math.clamp(tonumber(fc[1])or 0, 0, 255), math.clamp(tonumber(fc[2])or 0, 0, 255), math.clamp(tonumber(fc[3])or 0, 0, 255))end;
-return nil end;
-local jc=nil;
-local function jd()if jc then return jc end;
-local co= {}
-
-local je,
-jf=240,
-246;
-local jg=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=Z.Black, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), ZIndex=60, Visible=false, Name="ColorOverlay"
-}
-
-, g0)_:Corner(jg, 12)local jh=_:Create("Frame", {
-    Active=true, AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Color3.fromRGB(18, 18, 18), BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, je, 0, jf), ZIndex=61, Visible=false, Name="ColorPanel"
-}
-
-, g0)_:Corner(jh, 10)local ji=_:Stroke(jh, Z.White, 0.45, 1.2)_:AddGradient(ji, 45, _.GradientBorder)local jj=_:Create("UIScale", {
-    Scale=1
-}
-
-, jh)local function jk()local jl=fI.Y.Offset>0 and fI.Y.Offset or 275;
-return math.clamp((jl-10)/jf, 0.55, 1)end;
-local jm=_:Label(jh, {
-    Text="Color", TextColor3=Z.White, TextSize=12, Position=UDim2.new(0, 12, 0, 8), Size=UDim2.new(1, -44, 0, 16), Name="PopupTitle"
-}
-
-)local jn=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0), BackgroundColor3=Z.White, BackgroundTransparency=0.92, BorderSizePixel=0, Position=UDim2.new(1, -8, 0, 6), Size=UDim2.new(0, 20, 0, 20), Name="PopupClose"
-}
-
-, jh)_:Corner(jn, 6)local jo=_:MakeIcon(jn, "x", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 13, 0, 13), Color=Z.Sub, Name="CloseIcon"
-}
-
-)jn.MouseEnter:Connect(function()_:Tween(jn, 0.12, {
-    BackgroundTransparency=0.8
-}
-
-)if jo then jo.SetColor(Z.White, true)end end)jn.MouseLeave:Connect(function()_:Tween(jn, 0.15, {
-    BackgroundTransparency=0.92
-}
-
-)if jo then jo.SetColor(Z.Sub, true)end end)local jp=_:Create("Frame", {
-    BackgroundColor3=Color3.new(1, 0, 0), BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, 10, 0, 30), Size=UDim2.new(0, 220, 0, 84), Name="SVBox"
-}
-
-, jh)_:Corner(jp, 6)local jq=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="Sat"
-}
-
-, jp)_:Create("UIGradient", {
-    Transparency=NumberSequence.new( {
-        NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)
-    }
-    ), Rotation=0
-}
-
-, jq)local jr=_:Create("Frame", {
-    BackgroundColor3=Z.Black, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="Val"
-}
-
-, jp)_:Create("UIGradient", {
-    Transparency=NumberSequence.new( {
-        NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0)
-    }
-    ), Rotation=90
-}
-
-, jr)local js=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(1, 0, 0, 0), Size=UDim2.new(0, 10, 0, 10), ZIndex=3, Name="SVCursor"
-}
-
-, jp)_:Round(js)_:Stroke(js, Z.Black, 0.1, 1.5)local jt=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0, 10, 0, 120), Size=UDim2.new(0, 220, 0, 10), Name="HueBar"
-}
-
-, jh)_:Round(jt)_:Create("UIGradient", {
-    Color=ColorSequence.new( {
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)), ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)), ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)), ColorSequenceKeypoint.new(0.667, Color3.fromRGB(0, 0, 255)), ColorSequenceKeypoint.new(0.833, Color3.fromRGB(255, 0, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0))
-    }
-    ), Rotation=0
-}
-
-, jt)local ju=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0, 0, 0.5, 0), Size=UDim2.new(0, 6, 0, 14), ZIndex=3, Name="HueCursor"
-}
-
-, jt)_:Corner(ju, 3)_:Stroke(ju, Z.Black, 0.1, 1.5)local function jv(a1, jw)local jx=_:Create("TextBox", {
-    Font=Enum.Font.GothamBold, Text="", PlaceholderText=jw, PlaceholderColor3=Z.Sub, TextColor3=Z.Text, TextSize=10, TextXAlignment=Enum.TextXAlignment.Center, ClearTextOnFocus=false, BackgroundColor3=Z.Field, BorderSizePixel=0, ClipsDescendants=true, Position=a1.Position, Size=a1.Size, Name=a1.Name
-}
-
-, jh)_:Corner(jx, 6)local jy=_:Stroke(jx, Z.White, 0.88, 1)jx.Focused:Connect(function()_:Tween(jy, 0.15, {
-    Transparency=0.3
-}
-
-)end)jx.FocusLost:Connect(function()_:Tween(jy, 0.2, {
-    Transparency=0.88
-}
-
-)end)return jx end;
-local jz=jv( {
-    Position=UDim2.new(0, 10, 0, 138), Size=UDim2.new(0, 84, 0, 22), Name="HexBox"
-}
-
-, "#FFFFFF")local jA=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, 100, 0, 138), Size=UDim2.new(0, 130, 0, 22), Name="Preview"
-}
-
-, jh)_:Corner(jA, 6)_:Stroke(jA, Z.White, 0.7, 1)local jB=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Size=UDim2.new(0.5, 0, 1, 0), Name="Old"
-}
-
-, jA)local jC=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0, 0), Size=UDim2.new(0.5, 0, 1, 0), Name="New"
-}
-
-, jA)local jD= {}
-
-for aJ,
-jE in ipairs( {
-    "R", "G", "B"
-}
-
-)do jD[aJ]=jv( {
-    Position=UDim2.new(0, 10+(aJ-1)*74, 0, 166), Size=UDim2.new(0, 72, 0, 22), Name=jE.."Box"
-}
-
-, jE)end;
-local jF= {
-    Color3.fromRGB(255, 255, 255),
-    Color3.fromRGB(150, 150, 150),
-    Color3.fromRGB(235, 64, 52),
-    Color3.fromRGB(255, 159, 28),
-    Color3.fromRGB(250, 222, 60),
-    Color3.fromRGB(60, 200, 110),
-    Color3.fromRGB(50, 190, 230),
-    Color3.fromRGB(70, 110, 255)
-}
-
-local jG= {}
-
-for aJ,
-jH in ipairs(jF)do local jI=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=jH, BorderSizePixel=0, Position=UDim2.new(0, 10+(aJ-1)*28, 0, 194), Size=UDim2.new(0, 24, 0, 16), Name="Preset"..aJ
-}
-
-, jh)_:Corner(jI, 5)_:Stroke(jI, Z.White, 0.75, 1)jG[aJ]=jI end;
-local function jJ(cR, at, jK)local c5=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text=cR, TextColor3=jK and Z.Black or Z.Text, TextSize=11, AutoButtonColor=false, BackgroundColor3=Z.White, BackgroundTransparency=jK and 0.05 or 0.9, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, at, 0, 216), Size=UDim2.new(0, 106, 0, 22), Name=cR.."Btn"
-}
-
-, jh)_:Corner(c5, 6)c5.MouseEnter:Connect(function()_:Tween(c5, 0.12, {
-    BackgroundTransparency=jK and 0.15 or 0.8
-}
-
-)end)c5.MouseLeave:Connect(function()_:Tween(c5, 0.15, {
-    BackgroundTransparency=jK and 0.05 or 0.9
-}
-
-)end)return c5 end;
-local jL=jJ("Cancel", 10, false)local jM=jJ("Done", 124, true)local cQ,
-aP,
-a_=0,
-0,
-1;
-local fx,
-bO=Z.White,
-Z.White;
-local jN,
-jO,
-jP=nil,
-nil,
-nil;
-local jQ=false;
-local ee=0;
-local jR=nil;
-local function jS(jT)bO=j4(cQ, aP, a_)jp.BackgroundColor3=j4(cQ, 1, 1)js.Position=UDim2.new(aP, 0, 1-a_, 0)ju.Position=UDim2.new(cQ, 0, 0.5, 0)jC.BackgroundColor3=bO;
-if not jT then jz.Text=j6(bO)jD[1].Text=tostring(math.floor(bO.R*255+0.5))jD[2].Text=tostring(math.floor(bO.G*255+0.5))jD[3].Text=tostring(math.floor(bO.B*255+0.5))end end;
-local function jU()if jN then pcall(jN, bO)end end;
-local function jV(aN, jT)cQ,
-aP,
-a_=j3(aN)jS(jT)jU()end;
-local function jW()if not jQ then return end;
-jQ=false;
-ee=ee+1;
-local jX=ee;
-jR=nil;
-_:Tween(jg, 0.18, {
-    BackgroundTransparency=1
-}
-
-)_:Tween(jj, 0.18, {
-    Scale=jk()*0.92
-}
-
-)_:Tween(ji, 0.18, {
-    Transparency=1
-}
-
-)task.delay(0.19, function()if ee==jX then jg.Visible=false;
-jh.Visible=false;
-fZ.ZIndex=1 end end)end;
-local function jY(j2)local jZ,
-j_=jO,
-jP;
-local b8=bO;
-if not j2 and bO~=fx then bO=fx;
-if jN then pcall(jN, fx)end;
-b8=fx end;
-jN,
-jO,
-jP=nil,
-nil,
-nil;
-jW()if j2 and jZ then task.spawn(jZ, b8)end;
-if not j2 and j_ then task.spawn(j_, b8)end end;
-jM.Activated:Connect(function()jY(true)end)jL.Activated:Connect(function()jY(false)end)jn.Activated:Connect(function()jY(true)end)jg.Activated:Connect(function()jY(true)end)local function k0(k1)return k1.UserInputType==Enum.UserInputType.MouseButton1 or k1.UserInputType==Enum.UserInputType.Touch end;
-local function k2(k1)if jR=="sv"then local aw,
-hC=jp.AbsolutePosition,
-jp.AbsoluteSize;
-if hC.X<=0 or hC.Y<=0 then return end;
-aP=math.clamp((k1.Position.X-aw.X)/hC.X, 0, 1)a_=1-math.clamp((k1.Position.Y-aw.Y)/hC.Y, 0, 1)elseif jR=="hue"then local aw,
-hC=jt.AbsolutePosition,
-jt.AbsoluteSize;
-if hC.X<=0 then return end;
-cQ=math.clamp((k1.Position.X-aw.X)/hC.X, 0, 0.999)else return end;
-jS(false)jU()end;
-jp.InputBegan:Connect(function(k1)if k0(k1)then jR="sv"k2(k1)end end)jt.InputBegan:Connect(function(k1)if k0(k1)then jR="hue"k2(k1)end end)fR(d.InputChanged:Connect(function(k1)if jR and(k1.UserInputType==Enum.UserInputType.MouseMovement or k1.UserInputType==Enum.UserInputType.Touch)then k2(k1)end end))fR(d.InputEnded:Connect(function(k1)if jR and k0(k1)then jR=nil end end))jz.FocusLost:Connect(function()local aN=j7(jz.Text)if aN then jV(aN, false)else jS(false)end end)for I,
-jx in ipairs(jD)do jx.FocusLost:Connect(function()local cg=tonumber(jD[1].Text)local hY=tonumber(jD[2].Text)local c5=tonumber(jD[3].Text)if cg and hY and c5 then jV(Color3.fromRGB(math.clamp(math.floor(cg), 0, 255), math.clamp(math.floor(hY), 0, 255), math.clamp(math.floor(c5), 0, 255)), false)else jS(false)end end)end;
-for aJ,
-jI in ipairs(jG)do jI.Activated:Connect(function()jV(jF[aJ], false)end)end;
-function co.Open(ed)ed=ed or {}
-
-if jQ then local k3=jO;
-jN,
-jO,
-jP=nil,
-nil,
-nil;
-if k3 then task.spawn(k3, bO)end end;
-fx=jb(ed.Color)or Z.White;
-jN,
-jO,
-jP=ed.OnChange,
-ed.OnDone,
-ed.OnCancel;
-jm.Text=tostring(ed.Title or"Color")jB.BackgroundColor3=fx;
-cQ,
-aP,
-a_=j3(fx)jS(false)ee=ee+1;
-jQ=true;
-jg.BackgroundTransparency=1;
-fZ.ZIndex=100;
-jg.Visible=true;
-jh.Visible=true;
-jj.Scale=jk()*0.9;
-ji.Transparency=1;
-_:Tween(jg, 0.2, {
-    BackgroundTransparency=0.45
-}
-
-)_:Tween(jj, 0.28, {
-    Scale=jk()
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)_:Tween(ji, 0.25, {
-    Transparency=0.45
-}
-
-)end;
-function co.Close(j2)if jQ then jY(j2~=false)end end;
-function co.IsOpen()return jQ end;
-jc=co;
-return co end;
-function fL:ColorPicker(ed)if type(ed)~="table"then ed= {
-    Color=ed
-}
-
-end;
-local k4=jd()local k5=ed.Callback or ed.OnChange;
-k4.Open( {
-    Title=ed.Title or ed.Name, Color=ed.Color or ed.Default, OnChange=k5 and function(aN)task.spawn(k5, aN)end or nil, OnDone=ed.OnDone, OnCancel=ed.OnCancel
-}
-
-)end;
-function fL:SetAppearance(mode)return VLHSetAppearance(mode)end
-function fL:GetAppearance()return VLHAppearance end
-function fL:SetIcon(g8)ge(g8)end;
-function fL:SetBackground(g8, ed)return false,"Background VLH bersifat tetap." end;
-function fL:ClearBackground()return false,"Background VLH bersifat tetap." end;
-function fL:SetBubbleIcon(g8)hz(g8)end;
-function fL:SetBubbleType(is)if not fP then ir(is)end end;
-function fL:GetBubbleType()return hp end;
-function fL:SetProfileSize(a0)if not fP then h1(a0)end end;
-function fL:GetProfileSize()return gS end;
-function fL:SetProfileRainbow(h3, h4)if not fP then h2(h3, h4)end end;
-function fL:GetProfileRainbow()return gT end;
-function fL:SetBubbleTitle(cR)hq=tostring(cR)if hM then hM.Text=hq end end;
-function fL:SetBackgroundTransparency(c3)return false,"Background VLH bersifat tetap." end;
- 
-
-local k7= {
-    "AddButton",
-    "AddToggle",
-    "AddSlider",
-    "AddInput",
-    "AddDropdown",
-    "AddKeybind",
-    "AddColorPicker",
-    "AddLabel",
-    "AddProgress",
-    "AddParagraph",
-    "AddReadMe",
-    "AddSeparator",
-    "AddLine",
-    "AddSocial",
-    "AddCopyGroup",
-    "AddConfigManager"
-}
-
-function fL:CreatePopup(k8)if fP then return nil end;
-if type(k8)=="string"then k8= {
-    k8
-}
-
-end;
-k8=k8 or {}
-
-local k9=tostring(k8[1]or k8.Title or k8.Name or"Popup")local ka=math.clamp(tonumber(k8.Width)or 300, 180, 800)local kb=math.clamp(tonumber(k8.Height)or 260, 100, 700)local kc=k8.Draggable~=false;
-local kd,
-ke=k8.OnOpen,
-k8.OnClose;
-local k4= {}
-
-local kf=false;
-local kg=false;
-local kh=nil;
-local ee=0;
-local ki=nil;
-local aj=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BackgroundTransparency=0.02, BorderSizePixel=0, ClipsDescendants=true, Position=typeof(k8.Position)=="UDim2"and k8.Position or UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, ka, 0, kb), Visible=false, ZIndex=2, Name="Popup"
-}
-
-, fX)_:Corner(aj, 10)local kj=_:Stroke(aj, Z.White, 0.85, 1)local kk=_:AddGradient(kj, 0, _.GradientLine)local kl=nil;local km=_:Create("UIScale", {
-    Scale=ch*0.9
-}
-
-, aj)local kn=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 0, 34), Name="PopupHeader"
-}
-
-, aj)local ko=_:Label(kn, {
-    Text=k9, TextColor3=Z.White, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, 0), Size=UDim2.new(1, -78, 1, 0), Name="PopupTitle"
-}
-
-)local kp=nil;
-local function kq(g8)if kp then pcall(function()kp.Destroy()end)kp=nil end;
-if g8~=nil and g8~=false and g8~=""then kp=_:MakeIcon(kn, g8, {
-    AnchorPoint=Vector2.new(0, 0.5), Position=UDim2.new(0, 10, 0.5, 0), Size=UDim2.new(0, 16, 0, 16), Color=Z.White, Name="PopupIcon"
-}
-
-)end;
-ko.Position=UDim2.new(0, kp and 32 or 12, 0, 0)ko.Size=UDim2.new(1, kp and-98 or-78, 1, 0)end;
-kq(k8.Icon)local kr=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.Red, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(1, -8, 0.5, 0), Size=UDim2.new(0, 22, 0, 22), Name="PopupClose"
-}
-
-, kn)_:Corner(kr, 6)for I,
-b5 in ipairs( {
-    45, -45
-}
-
-)do local cj=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Rotation=b5, Size=UDim2.new(0, 11, 0, 2), Name="XBar"
-}
-
-, kr)_:Round(cj)end;
-kr.MouseEnter:Connect(function()_:Tween(kr, 0.15, {
-    BackgroundColor3=Z.RedHover
-}
-
-)end)kr.MouseLeave:Connect(function()_:Tween(kr, 0.2, {
-    BackgroundColor3=Z.Red
-}
-
-)end)local ks=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(1, -36, 0.5, 0), Size=UDim2.new(0, 22, 0, 22), Name="PopupMinimize"
-}
-
-, kn)_:Corner(ks, 6)local kt=_:MakeIcon(ks, "minus", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 12, 0, 12), Color=Z.White, Name="MinIcon"
-}
-
-)local ku=_:MakeIcon(ks, "maximize", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 12, 0, 12), Color=Z.White, Name="MaxIcon"
-}
-
-)if ku then ku.Instance.Visible=false end;
-ks.MouseEnter:Connect(function()_:Tween(ks, 0.15, {
-    BackgroundTransparency=0.8
-}
-
-)end)ks.MouseLeave:Connect(function()_:Tween(ks, 0.2, {
-    BackgroundTransparency=0.9
-}
-
-)end)local kv=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.9, BorderSizePixel=0, Position=UDim2.new(0, 10, 0, 34), Size=UDim2.new(1, -20, 0, 1), Name="PopupDivider"
-}
-
-, aj)local kw=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 6, 0, 38), Size=UDim2.new(1, -12, 1, -44), Name="PopupBody"
-}
-
-, aj)local kx=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Visible=false, Size=UDim2.new(0, 0, 0, 0), Name="PopupTabHolder"
-}
-
-, aj)local ky=fL:AddTab( {
-    k9, "", __Detached= {
-        Body=kw, Holder=kx
-    }
-}
-
-)local function kz()if not ki then ki=ky:AddSection( {
-    "Items", Flat=true
-}
-
-)end;
-return ki end;
-for I,
-a0 in ipairs(k7)do k4[a0]=function(I, ...)local aP=kz()return aP[a0](aP, ...)end end;
-function k4:AddSection(kA)ki=nil;
-return ky:AddSection(kA)end;
-function k4:AddCustom(c6, a1)local kB=c6;
-if type(c6)=="string"then local aX,
-kC=pcall(Instance.new, c6)kB=aX and kC or nil end;
-if typeof(kB)~="Instance"or not kB:IsA("GuiObject")then return nil end;
-if type(a1)=="table"then for aZ,
-a_ in pairs(a1)do pcall(function()kB[aZ]=a_ end)end end;
-kB.LayoutOrder=#ky.Frame:GetChildren()+1;
-kB.Parent=ky.Frame;
-ki=nil;
-return kB end;
-local function kD()local hB=fX.AbsoluteSize;
-local aw,
-hC=aj.AbsolutePosition,
-aj.AbsoluteSize;
-if hB.X<=0 or hB.Y<=0 then return end;
-local bc=math.clamp(aw.X, 0, math.max(hB.X-hC.X, 0))-aw.X;
-local bd=math.clamp(aw.Y, 0, math.max(hB.Y-hC.Y, 0))-aw.Y;
-if bc~=0 or bd~=0 then local bO=aj.Position;
-aj.Position=UDim2.new(bO.X.Scale, bO.X.Offset+bc, bO.Y.Scale, bO.Y.Offset+bd)end end;
-local kE,
-kF,
-kG=false,
-nil,
-nil;
-kn.InputBegan:Connect(function(P)if kc and(P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch)then kE=true;
-kF=P.Position;
-kG=aj.Position;
-P.Changed:Connect(function()if P.UserInputState==Enum.UserInputState.End then kE=false;
-kD()end end)end end)fR(d.InputChanged:Connect(function(P)if kE and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then local aq=P.Position-kF;
-aj.Position=UDim2.new(kG.X.Scale, kG.X.Offset+aq.X, kG.Y.Scale, kG.Y.Offset+aq.Y)end end))aj.InputBegan:Connect(function(P)if kf and(P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch)then iM=math.min(iM+1, 90)aj.ZIndex=iM end end)local function kH(eP)if kg or fP then return end;
-eP=eP and true or false;
-if kf==eP then return end;
-kf=eP;
-ee=ee+1;
-local jX=ee;
-if kh and kh.Get()~=eP then pcall(kh.Set, eP)end;
-if eP then iM=math.min(iM+1, 90)aj.ZIndex=iM;
-aj.Visible=true;
-km.Scale=ch*0.9;
-_:Tween(km, 0.25, {
-    Scale=ch
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)if type(kd)=="function"then task.spawn(kd, k4)end else kE=false;
-_:Tween(km, 0.15, {
-    Scale=ch*0.9
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)task.delay(0.15, function()if ee==jX and not kf and not kg then aj.Visible=false end end)if type(ke)=="function"then task.spawn(ke, k4)end end end;
-kr.Activated:Connect(function()ar(kr)kH(false)end)local kI=36;
-local kJ=false;
-local kK=0;
-local kL=0;
-local function kM(eP)if kg or fP then return end;
-eP=eP and true or false;
-if kJ==eP then return end;
-kJ=eP;
-kL=kL+1;
-local jX=kL;
-if kt then kt.Instance.Visible=not eP end;
-if ku then ku.Instance.Visible=eP end;
-local bO=aj.Position;
-if eP then kK=(kb-kI)/2;
-_:Tween(aj, 0.22, {
-    Size=UDim2.new(0, ka, 0, kI), Position=UDim2.new(bO.X.Scale, bO.X.Offset, bO.Y.Scale, bO.Y.Offset-kK)
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)task.delay(0.22, function()if kL==jX and kJ and not kg then kw.Visible=false;
-kv.Visible=false end end)else kw.Visible=true;
-kv.Visible=true;
-_:Tween(aj, 0.22, {
-    Size=UDim2.new(0, ka, 0, kb), Position=UDim2.new(bO.X.Scale, bO.X.Offset, bO.Y.Scale, bO.Y.Offset+kK)
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)task.delay(0.25, function()if kL==jX and not kJ and not kg then kD()end end)end end;
-ks.Activated:Connect(function()ar(ks)kM(not kJ)end)function k4:SetOpen(eP)kH(eP)end;
-function k4:Open()kH(true)end;
-function k4:Close()kH(false)end;
-function k4:Toggle()kH(not kf)end;
-function k4:IsOpen()return kf end;
-function k4:BindToggle(kN)if type(kN)=="table"and type(kN.Get)=="function"and type(kN.Set)=="function"then kh=kN;
-return true end;
-return false end;
-function k4:SetTitle(cR)k9=tostring(cR)ko.Text=k9 end;
-function k4:SetIcon(g8)kq(g8)end;
-function k4:SetWidth(fc)ka=math.clamp(tonumber(fc)or ka, 180, 800)_:Tween(aj, 0.15, {
-    Size=UDim2.new(0, ka, 0, kJ and kI or kb)
-}
-
-)end;
-function k4:SetHeight(fc)kb=math.clamp(tonumber(fc)or kb, 100, 700)if not kJ then _:Tween(aj, 0.15, {
-    Size=UDim2.new(0, ka, 0, kb)
-}
-
-)end end;
-function k4:SetCollapsed(eP)kM(eP)end;
-function k4:Collapse()kM(true)end;
-function k4:Expand()kM(false)end;
-function k4:ToggleCollapsed()kM(not kJ)end;
-function k4:IsCollapsed()return kJ end;
-function k4:SetPosition(aw)if typeof(aw)=="UDim2"then aj.Position=aw end end;
-function k4:Destroy()if kg then return end;
-kg=true;
-kf=false;
-kh=nil;
-if kl then pcall(function()kl:Cancel()end)end;pcall(function()aj:Destroy()end)end;
-k4.Frame=aj;
-k4.Content=ky.Frame;
-k4.Header=kn;
-table.insert(iL, function()if kf and not kg then _:Tween(km, 0.2, {
-    Scale=ch
-}
-
-)end end)if k8.Collapsed==true then kM(true)end;
-if k8.Toggle~=nil then k4:BindToggle(k8.Toggle)end;
-if k8.Open==true then kH(true)end;
-return k4 end;
-function fL:AddTab(ew, icon)ew=normalizeVLHTabConfig(ew, icon)local kO=ew[1]or ew.Name or ew.Title or"Tab"local kP=ew[2]or ew.Icon or""local kQ=type(ew.__Detached)=="table"and ew.__Detached or nil;
-local requestedGroup=ew.Group or ew.Category
-local kGroup=(type(requestedGroup)=="table" and requestedGroup.Holder and requestedGroup) or (type(requestedGroup)=="string" and tabGroups[requestedGroup]) or activeTabGroup
-local h6=kQ and function()end or h6;
-iK=iK+1;
-local kR=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=iK, Size=UDim2.new(1, 0, 0, 36), Name=kO.."TabBtn"
-}
-
-, kQ and kQ.Holder or (kGroup and kGroup.Holder) or gO)_:Corner(kR, 7)local kS=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="Fill"
-}
-
-, kR)_:Corner(kS, 7)local kT=_:Create("Frame", {
-    Name="Indicator", BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(1, -10, 0.5, 0), AnchorPoint=Vector2.new(0.5, 0.5), Size=UDim2.new(0, 7, 0, 0)
-}
-
-, kR)_:Round(kT)local kU=_:MakeIcon(kR, kP, {
-    AnchorPoint=Vector2.new(0, 0.5), Position=UDim2.new(0, 10, 0.5, 0), Size=UDim2.new(0, 18, 0, 18), Color=Z.Sub, Name="TabIcon"
-}
-
-)local kV=kU~=nil;
-local kW=_:Label(kR, {
-    Text=kO, TextColor3=Z.Sub, TextSize=13, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, kV and 34 or 12, 0, 0), Size=UDim2.new(1, kV and-38 or-16, 1, 0), Name="TabLabel"
-}
-
-)local kX=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollingDirection=Enum.ScrollingDirection.Y, ScrollBarThickness=2, ScrollBarImageColor3=Z.White, ScrollBarImageTransparency=0.5, Name=kO.."Frame", Visible=kQ~=nil
-}
-
-, kQ and kQ.Body or gN)_:Create("UIListLayout", {
-    Padding=UDim.new(0, compactMode and 3 or 6), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, kX)_:Create("UIPadding", {
-    PaddingTop=UDim.new(0, 2), PaddingBottom=UDim.new(0, 10), PaddingLeft=UDim.new(0, 1), PaddingRight=UDim.new(0, 6)
-}
-
-, kX)local kY= {
-    Frame=kX,
-    Button=kR,
-    Name=kO,
-    Group=kGroup
-}
-
-kR.MouseEnter:Connect(function()if iJ~=kY then _:Tween(kS, 0.15, {
-    BackgroundTransparency=0.94
-}
-
-)end end)kR.MouseLeave:Connect(function()if iJ~=kY then _:Tween(kS, 0.2, {
-    BackgroundTransparency=1
-}
-
-)end end)local function kZ(c3)c3.Frame.Visible=false;
-_:Tween(c3.Fill, 0.15, {
-    BackgroundTransparency=1
-}
-
-)_:Tween(c3.Indicator, 0.15, {
-    Size=UDim2.new(0, 7, 0, 0)
-}
-
-)_:Tween(c3.Label, 0.15, {
-    TextColor3=Z.Sub
-}
-
-)if c3.IconImg then c3.IconImg.SetColor(Z.Sub, true)end end;
-local function k_()
-if kY.Locked then
-    eq:SetNotification({Type="warning",Title="Tab Locked",Content=kY.LockMessage,Delay=3})
-    return false
-end
-if iJ==kY then return true end;
-if iJ then kZ(iJ)end;
-iJ=kY;
-gM.Text=kO;
-kX.Position=UDim2.new(0, 0, 0, 12)kX.Visible=true;
-_:Tween(kX, 0.25, {
-    Position=UDim2.new(0, 0, 0, 0)
-}
-
-)_:Tween(kS, 0.2, {
-    BackgroundTransparency=0.89
-}
-
-)_:Tween(kT, 0.25, {
-    Size=UDim2.new(0, 7, 0, 7)
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)_:Tween(kW, 0.15, {
-    TextColor3=Z.White
-}
-
-)if kU then kU.SetColor(Z.White, true)end return true end;
- 
-kY.Locked=ew.Locked==true
-kY.LockMessage=tostring(ew.LockMessage or "This tab is locked.")
-local lockIcon=_:MakeIcon(kR,"svg:"..aD.Data["lock"],{
-    AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-9,0.5,0),
-    Size=UDim2.fromOffset(14,14),Color=Z.Sub,Name="TabLockIcon"
-})
-if lockIcon and lockIcon.Instance then lockIcon.Instance.Visible=kY.Locked end
-local normalLabelSize=kW.Size
-local function updateLockAppearance()
-    if lockIcon and lockIcon.Instance then lockIcon.Instance.Visible=kY.Locked end
-    kT.Visible=not kY.Locked
-    kW.Size=kY.Locked and UDim2.new(1,kV and -58 or -36,1,0) or normalLabelSize
-end
-function kY:SetLocked(value,message)
-    self.Locked=value==true
-    if message~=nil then self.LockMessage=tostring(message) end
-    updateLockAppearance()
-    if self.Locked and kQ then kX.Visible=false end
-    if self.Locked and iJ==self then
-        kZ(self);iJ=nil;gM.Text=""
-        for _,other in ipairs(iI) do
-            if other~=self and not other.Locked then other.Select();break end
+        if questClaimConfirmed then
+            reportAction("Daily Quest", "reward " .. claimedQuestCount + 1 .. " claimed")
         end
+
+        return questClaimConfirmed
     end
-    return self.Locked
-end
-function kY:IsLocked()return self.Locked end
-function kY:Lock(message)return self:SetLocked(true,message)end
-function kY:Unlock()return self:SetLocked(false)end
-kY.VLHSetLocked=kY.SetLocked
-kY.VLHIsLocked=kY.IsLocked
-kY.VLHLock=kY.Lock
-kY.VLHUnlock=kY.Unlock
-updateLockAppearance()
-if kY.Locked and kQ then kX.Visible=false end
-kY.Fill=kS;
-kY.Indicator=kT;
-kY.Label=kW;
-kY.IconImg=kU;
-kR.Activated:Connect(function()ar(kR)k_()end)kY.Select=k_;
-if not kQ then table.insert(iI, kY)if not iJ and not kY.Locked then k_()end end;
-function kY:AddSection(kA)
-local sectionParent=self._SectionParent or kX
-local k_=self._SearchSelect or k_
-if type(kA)=="string"then kA= {
-    kA
-}
 
-end;
-local l0=kA[1]or kA.Name or kA.Title or"Section"local l1=_:Create("Frame", {
-    BackgroundColor3=Color3.fromRGB(12, 12, 12), BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 0), LayoutOrder=#sectionParent:GetChildren(), Name=l0 .."Section"
-}
-
-, sectionParent)_:Corner(l1, 9)local l2=_:Stroke(l1, Color3.fromRGB(66, 66, 66), 1, 1)l2.Enabled=false;_:Create("UIListLayout", {
-    Padding=UDim.new(0, 0), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, l1)local l3=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=1, Size=UDim2.new(1, 0, 0, 32), Name="Header"
-}
-
-, l1)local l4=_:Create("Frame", {
-    AnchorPoint=Vector2.new(1, 0.5), BackgroundTransparency=1, BorderSizePixel=0, Rotation=180, Position=UDim2.new(1, -10, 0.5, 0), Size=UDim2.new(0, 12, 0, 12), Name="SectionArrow"
-}
-
-, l3)for I,
-b5 in ipairs( {
-    45, -45
-}
-
-)do local l5=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.Sub, BorderSizePixel=0, Position=UDim2.new(0.5, b5==45 and-2.2 or 2.2, 0.5, -1), Rotation=b5, Size=UDim2.new(0, 6, 0, 2), Name="Arm"
-}
-
-, l4)_:Round(l5)end;
-local l6=_:Label(l3, {
-    Text=l0, TextColor3=Z.White, TextSize=13, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 0), Size=UDim2.new(1, -62, 1, 0), Name="SectionTitle"
-}
-
-)
- 
-local sectionInfo=type(kA.Info)=="string" and kA.Info or ""
-local infoButton=_:Create("TextButton", {
-    Name="SectionInfo", Text="!", Font=Enum.Font.GothamBold, TextSize=11,
-    TextColor3=Color3.fromRGB(91,175,235), AutoButtonColor=false,
-    BackgroundColor3=Z.Field, BorderSizePixel=0, AnchorPoint=Vector2.new(1,0.5),
-    Position=UDim2.new(1,-35,0.5,0), Size=UDim2.fromOffset(18,18),
-    Visible=sectionInfo:match("%S")~=nil, ZIndex=3
-},l3)
-_:Round(infoButton)_:Stroke(infoButton,Color3.fromRGB(91,175,235),0.2,1)
-l6.Size=UDim2.new(1,infoButton.Visible and -62 or -32,1,0)
-infoButton.Activated:Connect(function()
-    if sectionInfo:match("%S") then
-        fL:Dialog({Title=l6.Text, Content=sectionInfo})
-    end
-end)
-if kA.Flat==true then l1.BackgroundTransparency=1;
-l2.Enabled=false;
-l3.Visible=false;
-l3.Size=UDim2.new(1, 0, 0, 0)end;
-local l7=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y, LayoutOrder=2, Size=UDim2.new(1, 0, 0, 0), Name="SectionContent"
-}
-
-, l1)l7:SetAttribute("VLHCompact",compactMode)_:Create("UIListLayout", {
-    Padding=UDim.new(0, compactMode and 2 or 4), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, l7)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 0), PaddingRight=UDim.new(0, 0), PaddingBottom=UDim.new(0, 6)
-}
-
-, l7)local l8=true;
-local function l9(eP, eo)l8=eP and true or false;
-l7.Visible=l8;
-if eo then _:Tween(l4, 0.2, {
-    Rotation=l8 and 180 or 0
-}
-
-)else l4.Rotation=l8 and 180 or 0 end end;
-local function la()if not l8 then l9(true, true)end end;
-l3.Activated:Connect(function()l9(not l8, true)end)if kA.Opened==false or kA.Collapsed==true then l9(false, false)end;
-local lb=0;
-local function lc(ek)lb=lb+1;
-ek.LayoutOrder=lb;
-return ek end;
-local ld=l0 .." > "..kO;
-local le= {}
-function le:SetInfo(value)
-    sectionInfo=type(value)=="string" and value or ""
-    infoButton.Visible=sectionInfo:match("%S")~=nil
-    l6.Size=UDim2.new(1,infoButton.Visible and -62 or -32,1,0)
-end
-le.VLHSetInfo=le.SetInfo
-
-function le:AddButton(lf)local lg=lf[1]or lf.Name or"Button"local lh=lf[2]or lf.Description or lf.Content or""local li=lf[3]or lf.Callback or function()end;
-if type(lh)=="function"then li=lh;
-lh=""end;
-lh=tostring(lh)local lj=lh~=""local lk,
-ll=_:Card(l7, lj and 54 or 42, lg.."Btn", true)lc(lk)local lm=_:Label(lk, {
-    Text=lg, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, lj and 8 or 0), Size=UDim2.new(1, -38, 0, 16), Name="BtnLabel"
-}
-
-)if lj then _:Label(lk, {
-    Font=Enum.Font.GothamMedium, Text=lh, TextColor3=Z.Sub, TextSize=10, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, 29), Size=UDim2.new(1, -38, 0, 16), Name="BtnDesc"
-}
-
-)else lm.Size=UDim2.new(1, -32, 1, 0)end;
-local ln=lf.Icon;
-if ln==nil then ln="mouse-pointer"end;
-local lo=nil;
-if ln~=false and ln~=""then lo=_:MakeIcon(lk, ln, {
-    AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -9, 0.5, 0), Size=UDim2.new(0, 16, 0, 16), Color=Z.Sub, Name="BtnIcon"
-}
-
-)end;
-if not lo then lm.Size=lj and UDim2.new(1, -20, 0, 14)or UDim2.new(1, -20, 1, 0)end;
-if lo then lk.MouseEnter:Connect(function()lo.SetColor(Z.White, true)end)lk.MouseLeave:Connect(function()lo.SetColor(Z.Sub, true)end)end;
-local busy=false
-local loadingMark=_:Label(lk,{Text="...", TextColor3=Color3.fromRGB(55,205,145),
-    TextSize=12, TextXAlignment=Enum.TextXAlignment.Center, AnchorPoint=Vector2.new(1,0.5),
-    Position=UDim2.new(1,-8,0.5,0), Size=UDim2.fromOffset(22,18), Visible=false, Name="LoadingMark"})
-local function setLoading(value)
-    busy=value==true
-    loadingMark.Visible=busy
-    if lo and lo.Instance then lo.Instance.Visible=not busy end
-end
-local function runButton()
-    if busy then return end
-    if lf.AutoLoading==true then setLoading(true) end
-    task.spawn(function()
-        local ok,err=pcall(li)
-        if lf.AutoLoading==true and lk.Parent then setLoading(false) end
-        if not ok then warn("[VLH] Button callback failed: "..tostring(err)) end
-    end)
-end
-_:Hover(lk, ll)lk.Activated:Connect(function()
-    if busy then return end
-    if lf.Confirm then
-        local confirm=type(lf.Confirm)=="table" and lf.Confirm or {}
-        local message=type(lf.Confirm)=="string" and lf.Confirm or confirm.Content or confirm.Message or "Are you sure?"
-        fL:Dialog({Title=confirm.Title or lg, Content=message, Buttons={
-            {confirm.CancelText or "Cancel"},
-            {confirm.ConfirmText or "Confirm", runButton, confirm.Danger==true}
-        }})
-    else runButton() end
-end)h6(lg, lk, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Button=lk,
-    SetLoading=function(value)if lk.Parent then setLoading(value)end end,
-    SetText=function(n)lm.Text=tostring(n)end,
-    SetIcon=function(g8)if lo then lo.Destroy()lo=nil end;
-    if g8 and g8~=""then lo=_:MakeIcon(lk, g8, {
-        AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -9, 0.5, 0), Size=UDim2.new(0, 16, 0, 16), Color=Z.Sub, Name="BtnIcon"
-    }
-    )end end
-}
-
-end;
-function le:AddToggle(lp)local lq=lp[1]or lp.Name or"Toggle"local cL=lp[2]or lp.Default or false;
-local li=lp[3]or lp.Callback or function()end;
-local lr=lp.Popup;
-local ls=lp.Content or lp.Description or lp[4]local lj=type(ls)=="string"and ls~=""cL=cL and true or false;
-local lt,
-lu=_:Card(l7, lj and 54 or 42, lq.."Toggle", true)lc(lt)local lv=_:Label(lt, {
-    Text=lq, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, lj and 8 or 0), Size=UDim2.new(1, -66, 0, 16), Name="ToggleLabel"
-}
-
-)if lj then _:Label(lt, {
-    Font=Enum.Font.GothamMedium, Text=ls, TextColor3=Z.Sub, TextSize=10, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, 29), Size=UDim2.new(1, -66, 0, 16), Name="ToggleDesc"
-}
-
-)else lv.Size=UDim2.new(1, -58, 1, 0)end;
-local featureStatus=_:Create("Frame", {
-    Name="FeatureStatus", AnchorPoint=Vector2.new(1,0.5),
-    Position=UDim2.new(1,-52,0.5,0), Size=UDim2.fromOffset(6,6),
-    BackgroundColor3=Color3.fromRGB(90,90,90), BorderSizePixel=0,
-    Visible=lp.ShowStatus~=false
-},lt)
-_:Round(featureStatus)
-local lw=_:Create("Frame", {
-    AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.Off, BorderSizePixel=0, Position=UDim2.new(1, -10, 0.5, 0), Size=UDim2.new(0, 32, 0, 16), Name="SwitchBg"
-}
-
-, lt)_:Round(lw)local lx=_:Stroke(lw, Z.White, 0.85, 1)local ly=_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="SwitchFill"
-}
-
-, lw)_:Round(ly)_:AddGradient(ly, 90)local lz=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 0.5), BackgroundColor3=Z.Sub, BorderSizePixel=0, Position=UDim2.new(0, 3, 0.5, 0), Size=UDim2.new(0, 10, 0, 10), ZIndex=2, Name="SwitchDot"
-}
-
-, lw)_:Round(lz)local lA=cL;
-local function lB(eP, eo)lA=eP;
-featureStatus.BackgroundColor3=eP and Color3.fromRGB(55,205,145) or Color3.fromRGB(90,90,90);
-local lC=eP and 0 or 1;
-local lD=eP and UDim2.new(1, -13, 0.5, 0)or UDim2.new(0, 3, 0.5, 0)local lE=eP and Color3.fromRGB(14, 14, 14)or Z.Sub;
-local lF=eP and 1 or 0.85;
-if eo then _:Tween(ly, 0.2, {
-    BackgroundTransparency=lC
-}
-
-)_:Tween(lx, 0.2, {
-    Transparency=lF
-}
-
-)_:Tween(lz, 0.22, {
-    Position=lD, BackgroundColor3=lE
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)else ly.BackgroundTransparency=lC;
-lx.Transparency=lF;
-lz.Position=lD;
-lz.BackgroundColor3=lE end end;
-lB(cL, false)_:Hover(lt, lu)lt.Activated:Connect(function()ar(lt)lB(not lA, true)if lr then lr:SetOpen(lA)end;
-task.spawn(li, lA)end)h6(lq, lt, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)local kN= {
-    Toggle=lt,
-    Status=featureStatus,
-    Set=function(eP)eP=eP and true or false;
-    lB(eP, true)if lr then lr: SetOpen(eP)end;
-    task.spawn(li, eP)end,
-    Get=function()return lA end
-}
-
-if lr then lr:BindToggle(kN)if lA then lr:SetOpen(true)end end;
-return kN end;
-function le:AddSlider(lG)local lH=lG[1]or lG.Name or"Slider"local lI=lG[2]or lG.Min or 0;
-local lJ=lG[3]or lG.Max or 100;
-local cL=lG[4]or lG.Default or lI;
-local li=lG[5]or lG.Callback or function()end;
-local lK=lG.Increment or 1;
-local lL=tostring(lG.Suffix or"")if lK<=0 then lK=1 end;
-if lJ<lI then lI,
-lJ=lJ,
-lI end;
-local lM=lJ-lI;
-local lN=_:Decimals(lK)local lO="%."..lN.."f"local function lP(l)l=math.clamp(l, lI, lJ)l=lI+math.floor((l-lI)/lK+0.5)*lK;
-l=math.clamp(l, lI, lJ)return tonumber(string.format(lO, l))end;
-local function lQ(l)if lM==0 then return 0 end;
-return math.clamp((l-lI)/lM, 0, 1)end;
-local lR,
-lS=_:Card(l7, 40, lH.."Slider", false)lc(lR)_:Label(lR, {
-    Text=lH, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 5), Size=UDim2.new(1, -76, 0, 14), Name="SliderLabel"
-}
-
-)local lT=lP(cL)local lU=_:Label(lR, {
-    Text=string.format(lO, lT)..lL, TextColor3=Z.White, TextXAlignment=Enum.TextXAlignment.Right, Position=UDim2.new(1, -66, 0, 5), Size=UDim2.new(0, 56, 0, 14), Name="ValueLabel"
-}
-
-)local dP=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundTransparency=1, BorderSizePixel=0, AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 10, 1, -4), Size=UDim2.new(1, -20, 0, 16), Name="Hit"
-}
-
-, lR)local lV=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 0.5), BackgroundColor3=Z.Off, BorderSizePixel=0, Position=UDim2.new(0, 0, 0.5, 0), Size=UDim2.new(1, 0, 0, 5), Name="BarBg"
-}
-
-, dP)_:Round(lV)local lW=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Size=UDim2.new(lQ(lT), 0, 1, 0), Name="BarFill"
-}
-
-, lV)_:Round(lW)_:AddGradient(lW, 0)local lX=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(lQ(lT), 0, 0.5, 0), Size=UDim2.new(0, 11, 0, 11), ZIndex=2, Name="SliderDot"
-}
-
-, lV)_:Round(lX)local lY=_:Stroke(lX, Z.Black, 0.6, 1.5)local iv=false;
-local function jS(fc, eo)local lZ=lQ(fc)lU.Text=string.format(lO, fc)..lL;
-if eo then _:Tween(lW, 0.08, {
-    Size=UDim2.new(lZ, 0, 1, 0)
-}
-
-)_:Tween(lX, 0.08, {
-    Position=UDim2.new(lZ, 0, 0.5, 0)
-}
-
-)else lW.Size=UDim2.new(lZ, 0, 1, 0)lX.Position=UDim2.new(lZ, 0, 0.5, 0)end end;
-local function k2(k1)local l_,
-m0=lV.AbsolutePosition.X,
-lV.AbsoluteSize.X;
-if m0<=0 then return end;
-local lZ=math.clamp((k1.Position.X-l_)/m0, 0, 1)local m1=lP(lI+lM*lZ)jS(m1, false)if m1~=lT then lT=m1;
-task.spawn(li, lT)end end;
-local function m2(eP)iv=eP;
-kX.ScrollingEnabled=not eP;
-_:Tween(lX, 0.12, {
-    Size=eP and UDim2.new(0, 14, 0, 14)or UDim2.new(0, 11, 0, 11)
-}
-
-)_:Tween(lY, 0.12, {
-    Thickness=eP and 2.5 or 1.5
-}
-
-)end;
-dP.InputBegan:Connect(function(P)if P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch then m2(true)k2(P)end end)fR(d.InputChanged:Connect(function(P)if iv and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then k2(P)end end))fR(d.InputEnded:Connect(function(P)if iv and(P.UserInputType==Enum.UserInputType.MouseButton1 or P.UserInputType==Enum.UserInputType.Touch)then m2(false)end end))_:Hover(lR, lS)h6(lH, lR, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Slider=lR,
-    Set=function(fc)lT=lP(tonumber(fc)or lI)jS(lT, true)task.spawn(li, lT)end,
-    Get=function()return lT end
-}
-
-end;
-function le:AddInput(m3)local m4=m3[1]or m3.Name or"Input"local jw=m3[2]or m3.Placeholder or"Enter text..."local cL=m3[3]or m3.Default or""local li=m3[4]or m3.Callback or function()end;
-local inputDescription=tostring(m3.Description or m3.Content or "")
-local inputHasDescription=inputDescription~=""
-local m5,
-m6=_:Card(l7, inputHasDescription and 60 or 46, m4 .."Input", false)lc(m5)_:Label(m5, {
-    Text=m4, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd,
-    Position=inputHasDescription and UDim2.new(0,12,0,8) or UDim2.new(0,12,0.5,-8),
-    Size=UDim2.new(0.55,-18,0,16), Name="InputLabel"
-})
-if inputHasDescription then _:Label(m5, {
-    Font=Enum.Font.GothamMedium, Text=inputDescription, TextColor3=Z.Sub, TextSize=10,
-    TextWrapped=true, TextTruncate=Enum.TextTruncate.AtEnd, TextYAlignment=Enum.TextYAlignment.Top,
-    Position=UDim2.new(0,12,0,29), Size=UDim2.new(0.55,-18,0,26), Name="InputDesc"
-}) end
-local m7=_:Create("TextBox", {
-    Font=Enum.Font.Gotham, Text=tostring(cL), PlaceholderText=jw, PlaceholderColor3=Z.Sub, TextColor3=Z.Text, TextSize=11, TextXAlignment=Enum.TextXAlignment.Left, ClearTextOnFocus=false, BackgroundColor3=Z.Field, BorderSizePixel=0, ClipsDescendants=true, AnchorPoint=Vector2.new(1,0.5), Position=UDim2.new(1,-12,0.5,0), Size=UDim2.new(0.4,-4,0,30), Name="InputBox"
-}
-
-, m5)_:Corner(m7, 6)local m8=_:Stroke(m7, Z.White, 0.88, 1)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 7), PaddingRight=UDim.new(0, 7)
-}
-
-, m7)if m3.Numeric==true then m7:GetPropertyChangedSignal("Text"):Connect(function()local m9=string.gsub(m7.Text, "[^%d%.%-]", "")if m9~=m7.Text then m7.Text=m9 end end)end;
-m7.Focused:Connect(function()_:Tween(m8, 0.15, {
-    Transparency=0.3
-}
-
-)_:Tween(m6, 0.15, {
-    Transparency=0.7
-}
-
-)end)m7.FocusLost:Connect(function()_:Tween(m8, 0.2, {
-    Transparency=0.88
-}
-
-)_:Tween(m6, 0.2, {
-    Transparency=0.92
-}
-
-)task.spawn(li, m7.Text)end)h6(m4, m5, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Input=m7,
-    Set=function(cR)m7.Text=tostring(cR)end,
-    Get=function()return m7.Text end
-}
-
-end;
-function le:AddDropdown(ma)local mb=ma[1]or ma.Name or"Dropdown"local mc=ma[2]or ma.Options or {}
-
-local cL=ma[3]or ma.Default or nil;
-local li=ma[4]or ma.Callback or function()end;
-local md=ma.Multi==true or ma.Multiple==true or ma.MultiSelect==true;
-local me=tonumber(ma.Max)local mf=ma.Deletable==true;
-local mg=ma.OnDelete;
-local mh=ma.ConfirmDelete~=false;
-local mi=ma.DeleteIcon or"trash"local mj=ma.Empty or "No options available";
-local dropdownDescription=tostring(ma.Description or ma.Content or "")
-local dropdownHasDescription=dropdownDescription~=""
-local mk,
-ml,
-mm,
-mn=dropdownHasDescription and 60 or (compactMode and 42 or 46),
-38,
-140,
-36;
-local mo,
-mp=_:Card(l7, dropdownHasDescription and mk or 46, mb.."Dropdown", false)lc(mo)mo.ClipsDescendants=true;
-local mq=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 0, mk), Name="DropdownBtn"
-}
-
-, mo)_:Label(mq, {
-    Text=mb, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd,
-    Position=dropdownHasDescription and UDim2.new(0,12,0,8) or UDim2.new(0,12,0.5,-8),
-    Size=UDim2.new(0.55,-18,0,16), Name="DdLabel"
-})
-if dropdownHasDescription then _:Label(mq, {
-    Font=Enum.Font.GothamMedium, Text=dropdownDescription, TextColor3=Z.Sub, TextSize=10,
-    TextWrapped=true, TextTruncate=Enum.TextTruncate.AtEnd, TextYAlignment=Enum.TextYAlignment.Top,
-    Position=UDim2.new(0,12,0,29), Size=UDim2.new(0.55,-18,0,26), Name="DdDesc"
-}) end
-local dropdownField=_:Create("Frame", {
-    BackgroundColor3=Z.Field, BorderSizePixel=0, AnchorPoint=Vector2.new(1,0.5),
-    Position=UDim2.new(1,-12,0.5,0), Size=UDim2.new(0.4,-4,0,30), Name="DropdownField"
-},mq)
-_:Corner(dropdownField,7)_:Stroke(dropdownField,Z.White,0.84,1)
-local lU=_:Label(dropdownField, {
-    Text="None", TextColor3=Z.Sub, TextXAlignment=Enum.TextXAlignment.Left,
-    TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0,10,0,0),
-    Size=UDim2.new(1,-34,1,0), Name="DdValue"
-})
-local mr=_:MakeIcon(dropdownField, "chevron-down", {
-    AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -9, 0.5, 0), Size=UDim2.new(0, 14, 0, 14), Color=Z.Sub, Name="Arrow"
-}
-
-)local ms=mr.Instance;
- 
-local overlay=_:Create("TextButton",{
-    Name="DropdownOverlay",Text="",AutoButtonColor=false,BorderSizePixel=0,
-    BackgroundColor3=Z.Black,BackgroundTransparency=0.4,Size=UDim2.fromScale(1,1),
-    Visible=false,ZIndex=200
-},fX)
-local dialog=_:Create("Frame",{
-    Name="DropdownModal",AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),
-    Size=UDim2.fromScale(0.92,0.84),BackgroundColor3=Z.Panel,BorderSizePixel=0,ClipsDescendants=true
-},overlay)
-_:Create("UISizeConstraint",{MaxSize=Vector2.new(430,440)},dialog)
-_:Corner(dialog,12)_:Stroke(dialog,Z.White,0.8,1)
-local shade=_:Create("Frame",{Name="DropdownShade",BackgroundColor3=Z.Black,BackgroundTransparency=0.17,
-    BorderSizePixel=0,Size=UDim2.fromScale(1,1)},dialog)
-local title=_:Label(shade,{Name="DropdownTitle",Text=mb,TextColor3=Z.White,TextSize=13,
-    Position=UDim2.fromOffset(14,8),Size=UDim2.new(1,-62,0,20)})
-local count=_:Label(shade,{Name="DropdownCount",Text="0 selected",TextColor3=Z.Sub,TextSize=10,
-    Position=UDim2.fromOffset(14,28),Size=UDim2.new(1,-60,0,16)})
-local close=_:Create("TextButton",{Name="DropdownClose",Text="×",TextColor3=Z.Text,TextSize=20,
-    Font=Enum.Font.GothamBold,BackgroundColor3=Z.Field,BorderSizePixel=0,AutoButtonColor=false,
-    Position=UDim2.new(1,-42,0,10),Size=UDim2.fromOffset(30,30)},shade)
-_:Corner(close,7)_:Stroke(close,Z.White,0.82,1)
-local di=_:Create("Frame",{Name="DropdownBody",BackgroundTransparency=1,BorderSizePixel=0,
-    Position=UDim2.fromOffset(10,50),Size=UDim2.new(1,-20,1,-102)},shade)
-local mt=true
-local mu=mn+4
-local mv=_:Create("TextBox",{
-    Font=Enum.Font.Gotham,Text="",PlaceholderText="Search...",PlaceholderColor3=Z.Sub,
-    TextColor3=Z.White,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,ClearTextOnFocus=false,
-    BackgroundColor3=Z.Field,BorderSizePixel=0,ClipsDescendants=true,
-    Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,0,mn),Name="Filter"
-},di)
-_:Corner(mv,7)_:Stroke(mv,Z.White,0.82,1)_:Create("UIPadding",{
-    PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)
-},mv)
-local confirmPanel=_:Create("Frame",{Name="ConfirmAll",Visible=false,BackgroundColor3=Color3.fromRGB(50,38,9),
-    BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,38)},di)
-_:Corner(confirmPanel,7)_:Stroke(confirmPanel,Color3.fromRGB(235,165,35),0.55,1)
-_:Label(confirmPanel,{Text="Select all available options?",TextColor3=Color3.fromRGB(255,187,65),
-    TextSize=10,Position=UDim2.fromOffset(8,0),Size=UDim2.new(1,-140,1,0)})
-local function makeModalButton(parent,name,text,position,size,primary)
-    local button=_:Create("TextButton",{Name=name,Text=text,Font=Enum.Font.GothamBold,TextSize=11,
-        TextColor3=primary and Z.Black or Z.Text,BackgroundColor3=primary and Z.White or Z.Field,
-        BorderSizePixel=0,AutoButtonColor=false,Position=position,Size=size},parent)
-    _:Corner(button,7)_:Stroke(button,Z.White,primary and 1 or 0.8,1)
-    return button
-end
-local cancelAll=makeModalButton(confirmPanel,"CancelAll","Cancel",UDim2.new(1,-132,0,5),UDim2.fromOffset(58,28),false)
-local confirmAll=makeModalButton(confirmPanel,"ConfirmAllButton","Select All",UDim2.new(1,-68,0,5),UDim2.fromOffset(62,28),true)
-local clear=makeModalButton(shade,"Clear","Clear",UDim2.new(0,10,1,-43),UDim2.new(0.32,-8,0,33),false)
-local all=makeModalButton(shade,"All","All",UDim2.new(0.33,2,1,-43),UDim2.new(0.33,-6,0,33),false)
-local done=makeModalButton(shade,"Done","Done",UDim2.new(0.67,0,1,-43),UDim2.new(0.33,-10,0,33),true)
-all.Visible=md
-local eh=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=2, ScrollBarImageColor3=Z.White, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, mu), Size=UDim2.new(1, 0, 1, -mu), Name="OptionHolder"
-}
-
-, di)local mw=_:Create("UIListLayout", {
-    Padding=UDim.new(0, 2), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, eh)local mx=false;
-local my=nil;
-local mz= {}
-
-local mA= {}
-
-local mB= {}
-
-local function mC()local aI= {}
-
-for I,
-a0 in ipairs(mB)do if mz[a0]then table.insert(aI, a0)end end;
-return aI end;
-local function mE()
-    local top=mu+(confirmPanel.Visible and 42 or 0)
-    eh.Position=UDim2.fromOffset(0,top)
-    eh.Size=UDim2.new(1,0,1,-top)
-end;
-mw:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()if mx then mE()end end)local function mG(mH, eP, eo)local mI=mA[mH]if not mI then return end;
-local mJ=eP and 0.88 or 1;
-local mK=eP and UDim2.new(0, 3, 0, 12)or UDim2.new(0, 3, 0, 0)local mL=eP and Z.White or Z.Text;
-if mI.Check then mI.Check.Visible=eP end
-if eo then _:Tween(mI.Frame, 0.18, {
-    BackgroundTransparency=mJ
-}
-
-)_:Tween(mI.Bar, 0.2, {
-    Size=mK
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)_:Tween(mI.Label, 0.15, {
-    TextColor3=mL
-}
-
-)else mI.Frame.BackgroundTransparency=mJ;
-mI.Bar.Size=mK;
-mI.Label.TextColor3=mL end end;
-local function mM()local mN=mC()
-count.Text=tostring(#mN).." / "..tostring(#mB).." selected"
-if#mN==0 then lU.Text="None"lU.TextColor3=Z.Sub else local cR=mN[1]if#mN==2 then cR=mN[1]..", "..mN[2]elseif#mN>2 then cR=mN[1]..", "..mN[2].." +"..#mN-2 end;
-lU.Text=cR;
-lU.TextColor3=Z.White end end;
-local function mO(fA)mM()if not fA then task.spawn(li, mC())end end;
-local function mP(eP)
-if eP and VLHActiveDropdownClose then VLHActiveDropdownClose() end
-mx=eP;
-overlay.Visible=eP
-if eP then VLHActiveDropdownClose=function()mP(false)end else VLHActiveDropdownClose=nil;confirmPanel.Visible=false end
-mE()
-_:Tween(ms, 0.22, {
-    Rotation=eP and 180 or 0
-}
-
-)_:Tween(mp, 0.2, {
-    Transparency=eP and 0.6 or 0.92
-}
-
-)mE()end;
-local function mQ(mR, fA)local m1= {}
-
-local aY=0;
-for I,
-dH in ipairs(mR)do local a0=tostring(dH)if mA[a0]and not m1[a0]then if md then if not me or aY<me then m1[a0]=true;
-aY=aY+1 end elseif aY==0 then m1[a0]=true;
-aY=1 end end end;
-for a0 in pairs(mz)do if not m1[a0]then mG(a0, false, true)end end;
-for a0 in pairs(m1)do if not mz[a0]then mG(a0, true, true)end end;
-mz=m1;
-mO(fA)end;
-local function mS(fc)if fc==nil then return {}
-
-end;
-if type(fc)=="table"then return fc end;
-return {
-    fc
-}
-
-end;
-local function mT(mU)if md then if mz[mU]then mz[mU]=nil;
-mG(mU, false, true)else if me and#mC()>=me then return end;
-mz[mU]=true;
-mG(mU, true, true)end;
-mO(false)else mQ( {
-    mU
-}
-
-, false)mP(false)end end;
-local function mV()local j5=mv and string.lower(mv.Text)or""for I,
-a0 in ipairs(mB)do local mI=mA[a0]if mI then mI.Frame.Visible=j5==""or string.find(string.lower(a0), j5, 1, true)~=nil end end end;
-if mv then mv:GetPropertyChangedSignal("Text"):Connect(mV)end;
-local mW;
-mW=function(mX)for I,
-mI in pairs(mA)do mI.Frame:Destroy()end;
-if my then my:Destroy()my=nil end;
-mA= {}
-
-mB= {}
-
-for P,
-dH in ipairs(mX)do local mU=tostring(dH)if not mA[mU]then local mY=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=Z.White, BackgroundTransparency=1, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=P, Size=UDim2.new(1, 0, 0, ml), Name="Option_"..mU
-}
-
-, eh)_:Corner(mY, 6)local mZ=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0, 0.5), BackgroundColor3=Z.White, BorderSizePixel=0, Position=UDim2.new(0, 3, 0.5, 0), Size=UDim2.new(0, 3, 0, 0), Name="Indicator"
-}
-
-, mY)_:Round(mZ)local m_=_:Label(mY, {
-    Font=Enum.Font.GothamMedium, Text=mU, TextColor3=Z.Text, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 34, 0, 0), Size=UDim2.new(1, mf and -78 or -62, 1, 0), Name="OptionLabel"
-}
-
-)local iconMap=type(ma.OptionIcons)=="table" and ma.OptionIcons or {}
-local rowIcon=iconMap[mU] or "circle-dot"
-_:MakeIcon(mY,rowIcon,{Size=UDim2.fromOffset(17,17),Position=UDim2.new(0,10,0.5,-8),Color=Z.White,Name="OptionIcon"})
-local check=_:MakeIcon(mY,"check",{Size=UDim2.fromOffset(16,16),Position=UDim2.new(1,mf and -40 or -24,0.5,-8),Color=Z.White,Name="SelectedCheck"})
-if check and check.Instance then check.Instance.Visible=false end
-mA[mU]= {
-    Frame=mY,
-    Bar=mZ,
-    Label=m_,
-    Check=check and check.Instance
-}
-
-if mf then local n0=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=Z.Red, BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(1, -3, 0.5, 0), Size=UDim2.new(0, 18, 0, 18), ZIndex=3, Name="DeleteBtn"
-}
-
-, mY)_:Corner(n0, 5)local n1=_:MakeIcon(n0, mi, {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 14, 0, 14), Color=Z.Sub, ZIndex=4, Name="DeleteIcon"
-}
-
-)local n2,
-n3=false,
-0;
-local function n4()n2=false;
-_:Tween(n0, 0.15, {
-    BackgroundTransparency=1
-}
-
-)if n1 then n1.SetColor(Z.Sub, true)end end;
-n0.MouseEnter:Connect(function()if not n2 then _:Tween(n0, 0.12, {
-    BackgroundTransparency=0.85
-}
-
-)if n1 then n1.SetColor(Z.White, true)end end end)n0.MouseLeave:Connect(function()if not n2 then n4()end end)n0.Activated:Connect(function()if mh and not n2 then n2=true;
-n3=n3+1;
-local jX=n3;
-_:Tween(n0, 0.12, {
-    BackgroundTransparency=0
-}
-
-)if n1 then n1.SetColor(Z.White, true)end;
-task.delay(2.2, function()if n2 and n3==jX and n0.Parent then n4()end end)return end;
-local n5=true;
-if mg then local aX, n6=pcall(mg, mU)if aX and n6==false then n5=false end end;
-if not n5 then n4()return end;
-local n7=mz[mU]local h_= {}
-
-for I, aK in ipairs(mB)do if aK~=mU then table.insert(h_, aK)end end;
-local n8= {}
-
-for aK in pairs(mz)do if aK~=mU then table.insert(n8, aK)end end;
-mz= {}
-
-for I, aK in ipairs(n8)do mz[aK]=true end;
-mW(h_)if n7 then mO(false)end;
-if mx then mE()end end)end;
-table.insert(mB, mU)mY.MouseEnter:Connect(function()if not mz[mU]then _:Tween(mY, 0.12, {
-    BackgroundTransparency=0.94
-}
-
-)end end)mY.MouseLeave:Connect(function()if not mz[mU]then _:Tween(mY, 0.15, {
-    BackgroundTransparency=1
-}
-
-)end end)mY.Activated:Connect(function()ar(mY)mT(mU)end)end end;
-for a0 in pairs(mz)do if mA[a0]then mG(a0, true, false)else mz[a0]=nil end end;
-if#mB==0 and mj then my=_:Label(eh, {
-    Font=Enum.Font.Gotham, Text=tostring(mj), TextColor3=Z.Sub, TextSize=10, TextXAlignment=Enum.TextXAlignment.Center, Size=UDim2.new(1, 0, 0, ml), Name="EmptyLabel"
-}
-
-)end;
-mM()mV()end;
-mW(mc)if cL~=nil then mQ(mS(cL), false)end;
-close.Activated:Connect(function()mP(false)end)
-done.Activated:Connect(function()mP(false)end)
-overlay.Activated:Connect(function()mP(false)end)
-clear.Activated:Connect(function()mQ({},false);confirmPanel.Visible=false;mE()end)
-all.Activated:Connect(function()confirmPanel.Visible=true;mE()end)
-cancelAll.Activated:Connect(function()confirmPanel.Visible=false;mE()end)
-confirmAll.Activated:Connect(function()
-    local values={};for _,value in ipairs(mB) do if not me or #values<me then table.insert(values,value) end end
-    mQ(values,false);confirmPanel.Visible=false;mE()
-end)
-mo.Destroying:Connect(function()if mx then mP(false)end;overlay:Destroy()end)
-mq.MouseEnter:Connect(function()if not mx then _:Tween(mp, 0.15, {
-    Transparency=0.7
-}
-
-)end end)mq.MouseLeave:Connect(function()if not mx then _:Tween(mp, 0.2, {
-    Transparency=0.92
-}
-
-)end end)mq.Activated:Connect(function()ar(mq)mP(not mx)end)h6(mb, mo, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Dropdown=mo,
-    Set=function(fc)local a_=mS(fc)if#a_>0 then local n9=false;
-    for I,
-    na in ipairs(a_)do if mA[tostring(na)]then n9=true end end;
-    if not n9 then return end end;
-    mQ(a_, false)end,
-    Get=function()return mC()end,
-    Clear=function()mQ( {}
-    , false)end,
-    Refresh=function(mX, nb)if not nb then mz= {}
-    end;
-    mW(mX or {}
-    )if mx then mE()end end,
-    Open=function()mP(true)end,
-    Close=function()mP(false)end
-}
-
-end;
-
-function le:AddSearchDropdown(config)
-    config=type(config)=="table" and config or {Name=tostring(config or "Search Dropdown")}
-    local copy={}
-    for key,value in pairs(config) do copy[key]=value end
-    copy.Search=true
-    copy.Filter=true
-    return self:AddDropdown(copy)
-end
-function le:AddMultiDropdown(config)
-    config=type(config)=="table" and config or {Name=tostring(config or "Multi Dropdown")}
-    local copy={}
-    for key,value in pairs(config) do copy[key]=value end
-    copy.Multi=true
-    copy.Search=true
-    copy.Filter=true
-    return self:AddDropdown(copy)
-end
-
- 
- 
-function le:AddDoubleDropdown(config)
-    config=type(config)=="table" and config or {}
-    if type(config.Callback)=="function" then
-        local original=config;config={}
-        for key,value in pairs(original) do config[key]=value end
-        config.Callback=VLHWrapCallback(original.Callback,"AddDoubleDropdown",tostring(original.Name or original.Flag or "Double Dropdown"),false)
-    end
-    local firstConfig=type(config.First)=="table" and config.First or {}
-    local secondConfig=type(config.Second)=="table" and config.Second or {}
-    local optionMap=config.OptionsByParent or config.Children or secondConfig.OptionsByParent or {}
-    local firstControl,secondControl,pair
-    local function valuesOf(value)
-        if type(value)=="table" then
-            local out={} for _,item in ipairs(value) do out[#out+1]=tostring(item) end return out
-        end
-        if value==nil or value=="" then return {} end
-        return {tostring(value)}
-    end
-    local function childOptions(selected)
-        if type(config.GetOptions)=="function" then
-            local ok,result=pcall(config.GetOptions,selected)
-            if ok and type(result)=="table" then return result end
-        end
-        local out,seen={},{}
-        local fixed=secondConfig.Options or config.SecondOptions
-        if type(fixed)=="table" then
-            for _,value in ipairs(fixed) do local key=tostring(value); if not seen[key] then seen[key]=true;out[#out+1]=value end end
-        else
-            for _,parent in ipairs(selected) do
-                local children=optionMap[parent]
-                if type(children)=="table" then for _,value in ipairs(children) do
-                    local key=tostring(value);if not seen[key] then seen[key]=true;out[#out+1]=value end
-                end end
-            end
-        end
-        return out
-    end
-    local function notify(source)
-        if config.Flag and pair then eq:MarkDirty() end
-        if type(config.Callback)=="function" then
-            task.spawn(config.Callback,firstControl and firstControl.Get() or {},secondControl and secondControl.Get() or {},source)
-        end
-    end
-    local firstMulti=firstConfig.Multi
-    if firstMulti==nil then firstMulti=config.FirstMulti end
-    if firstMulti==nil then firstMulti=config.Multi end
-    local secondMulti=secondConfig.Multi
-    if secondMulti==nil then secondMulti=config.SecondMulti end
-    if secondMulti==nil then secondMulti=config.Multi end
-    firstControl=self:AddDropdown({
-        Name=firstConfig.Name or config.FirstName or "Category",
-        Description=firstConfig.Description,
-        Options=firstConfig.Options or config.FirstOptions or {},
-        Default=firstConfig.Default or config.FirstDefault,
-        Multi=firstMulti==true,Max=firstConfig.Max or config.FirstMax,
-        Search=true,Filter=true,
-        Callback=function(selected)
-            if secondControl then
-                 
-                secondControl.Refresh(childOptions(valuesOf(firstControl and firstControl.Get() or selected)),true)
-                notify("First")
-            end
-            if type(firstConfig.Callback)=="function" then task.spawn(firstConfig.Callback,selected) end
-        end
-    })
-    secondControl=self:AddDropdown({
-        Name=secondConfig.Name or config.SecondName or "Options",
-        Description=secondConfig.Description,Options={},Multi=secondMulti==true,
-        Max=secondConfig.Max or config.SecondMax,Search=true,Filter=true,
-        Empty=secondConfig.Empty or config.Empty or "Pilih kategori terlebih dahulu",
-        Callback=function(selected)
-            if type(secondConfig.Callback)=="function" then task.spawn(secondConfig.Callback,selected) end
-            notify("Second")
-        end
-    })
-    secondControl.Refresh(childOptions(valuesOf(firstControl.Get())),true)
-    local secondDefault=secondConfig.Default or config.SecondDefault
-    if secondDefault~=nil then secondControl.Set(secondDefault) end
-    pair={First=firstControl,Second=secondControl}
-    function pair.Get() return firstControl.Get(),secondControl.Get() end
-    function pair.Set(parentValue,childValue)
-        firstControl.Set(parentValue)
-        secondControl.Refresh(childOptions(valuesOf(firstControl.Get())),true)
-        secondControl.Clear()
-        if childValue~=nil then secondControl.Set(childValue) end
-    end
-    function pair.Refresh(newOptions)
-        if type(newOptions)=="table" then optionMap=newOptions end
-        secondControl.Refresh(childOptions(valuesOf(firstControl.Get())),true)
-    end
-    function pair.Open()firstControl.Open();secondControl.Open()end
-    function pair.Close()firstControl.Close();secondControl.Close()end
-    function pair.Destroy()
-        if config.Flag and eq.Elements[tostring(config.Flag)] and eq.Elements[tostring(config.Flag)].Owner==pair then eq.Elements[tostring(config.Flag)]=nil end
-        firstControl.Destroy();secondControl.Destroy()
-    end
-    if config.Flag then
-        eq.Elements[tostring(config.Flag)]={
-            Owner=pair,
-            Get=function()local a,b=pair.Get();return {First=a,Second=b} end,
-            Set=function(value)if type(value)=="table" then pair.Set(value.First,value.Second) end end,
-            Encode=function(value)return value end,Decode=function(value)return value end
-        }
-    end
-    return pair
-end
-
- 
- 
-function le:AddMedia(config)
-    config=type(config)=="table" and config or {}
-    local source=config.Image or config.ImageId or config.AssetId or config.RobloxId or config.CustomLink or config.URL or config.Url or config.Source
-    local shape=string.lower(tostring(config.Shape or config.Type or "Rectangle"))
-    local width=math.max(32,tonumber(config.Width) or (shape=="cube" and 124 or 320))
-    local height=math.max(32,tonumber(config.Height) or (shape=="cube" and width or (shape=="rectangle" and 112 or 120)))
-    local outerSize
-    if typeof(config.Size)=="UDim2" then
-        outerSize=config.Size
-    elseif shape=="cube" or shape=="square" then
-        outerSize=UDim2.fromOffset(width,width)
-        height=width
-    elseif shape=="rectangle" or shape=="banner" or shape=="landscape" then
-        outerSize=UDim2.new(1,0,0,height)
-    else
-        outerSize=UDim2.fromOffset(width,height)
-    end
-    local card=_:Create("Frame", {
-        Name=config.Name or "VLHMedia",
-        BackgroundColor3=config.BackgroundColor or Z.Field,
-        BackgroundTransparency=tonumber(config.BackgroundTransparency) or 0.12,
-        BorderSizePixel=0, ClipsDescendants=true, Size=outerSize
-    }, l7)
-    local radius=tonumber(config.CornerRadius)
-    if radius==nil then radius=(shape=="cube" and 8 or 9) end
-    _:Corner(card,radius)
-    if config.Border~=false then _:Stroke(card,config.BorderColor or Color3.fromRGB(70,70,70),tonumber(config.BorderTransparency) or 0.72,1) end
-    local image=_:Create("ImageLabel", {
-        Name="MediaImage", BackgroundTransparency=1, BorderSizePixel=0,
-        Position=UDim2.new(0,0,0,0), Size=UDim2.new(1,0,1,0),
-        Image="", ImageTransparency=tonumber(config.ImageTransparency) or 0,
-        ScaleType=(string.lower(tostring(config.Fit or "cover"))=="contain" and Enum.ScaleType.Fit)
-            or (string.lower(tostring(config.Fit or "cover"))=="stretch" and Enum.ScaleType.Stretch)
-            or Enum.ScaleType.Crop
-    },card)
-    if source~=nil and source~="" then _:SetImage(image,source) end
-    local caption
-    if config.Caption and tostring(config.Caption)~="" then
-        caption=_:Label(card, {
-            Name="MediaCaption", Text=tostring(config.Caption),
-            Font=Enum.Font.GothamMedium, TextColor3=config.CaptionColor or Z.Text,
-            TextSize=tonumber(config.CaptionSize) or 10,
-            TextXAlignment=Enum.TextXAlignment.Left,
-            BackgroundColor3=Color3.fromRGB(0,0,0), BackgroundTransparency=0.3,
-            Position=UDim2.new(0,0,1,-24), Size=UDim2.new(1,0,0,24)
-        })
-        _:Create("UIPadding",{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},caption)
-    end
-    if string.lower(tostring(config.Position or config.Side or "Bottom"))=="top" then
-        card.LayoutOrder=-1000+lb
-    else
-        lc(card)
-    end
-    local media={Frame=card,Image=image,Caption=caption}
-    function media:SetImage(value)
-        return _:SetImage(image,value)
-    end
-    function media:SetVisible(value) card.Visible=value~=false end
-    function media:SetCaption(value)
-        if caption then caption.Text=tostring(value or "") end
-    end
-    function media:Destroy() if card.Parent then card:Destroy() end end
-    return media
-end
-le.AddBanner=le.AddMedia
-le.AddLogo=le.AddMedia
-
-function le:AddKeybind(nc)local nd=nc[1]or nc.Name or"Keybind"local ne=nc[2]or nc.Default or Enum.KeyCode.E;
-local li=nc[3]or nc.Callback or function()end;
-if type(ne)=="string"then ne=Enum.KeyCode[ne]or Enum.KeyCode.E end;
-local nf,
-ng=_:Card(l7, 28, nd.."Keybind", false)lc(nf)_:Label(nf, {
-    Text=nd, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 0), Size=UDim2.new(1, -80, 1, 0), Name="KeybindLabel"
-}
-
-)local nh=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text=ne.Name, TextColor3=Z.White, TextSize=10, AutoButtonColor=false, BackgroundColor3=Z.Field, BorderSizePixel=0, ClipsDescendants=true, AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -8, 0.5, 0), Size=UDim2.new(0, 60, 0, 18), Name="KeyBtn"
-}
-
-, nf)_:Corner(nh, 6)local ni=_:Stroke(nh, Z.White, 0.85, 1)local nj=nc.OnPress or nc.Pressed;
-local nk=ne;
-local nl=false;
-local nm=nil;
-local function nn()nh.Text=nk.Name;
-nh.TextColor3=Z.White;
-_:Tween(ni, 0.15, {
-    Transparency=0.85
-}
-
-)end;
-local function no(cF)nk=cF;
-nn()task.spawn(li, cF)end;
-nh.Activated:Connect(function()if nl then return end;
-nl=true;
-nh.Text="..."nh.TextColor3=Z.Sub;
-_:Tween(ni, 0.15, {
-    Transparency=0.2
-}
-
-)nm=fR(d.InputBegan:Connect(function(P, iu)if iu then return end;
-if P.UserInputType==Enum.UserInputType.Keyboard then nl=false;
-if nm then nm:Disconnect()nm=nil end;
-if P.KeyCode==Enum.KeyCode.Escape then nn()else no(P.KeyCode)end end end))end)if nj then fR(d.InputBegan:Connect(function(P, iu)if iu or nl then return end;
-if P.UserInputType==Enum.UserInputType.Keyboard and P.KeyCode==nk then task.spawn(nj, nk)end end))end;
-_:Hover(nf, ng)h6(nd, nf, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Keybind=nf,
-    Set=function(cF)if type(cF)=="string"then local k,
-    l=pcall(function()return Enum.KeyCode[cF]end)cF=k and l or nil end;
-    if cF then no(cF)end end,
-    Get=function()return nk end
-}
-
-end;
-local function np(ew, nq, cI)if type(ew)=="table"and ew[1]and ew[2]then ew= {
-    Title=ew[1],
-    Text=ew[2]
-}
-
-end;
-local nr=ew[1]or ew.Title or nq;
-local ns=ew[2]or ew.Text or""local aj=_:Card(l7, 28, nr..cI, false)lc(aj)aj.AutomaticSize=Enum.AutomaticSize.Y;
-_:Create("UIListLayout", {
-    Padding=UDim.new(0, 2), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, aj)_:Create("UIPadding", {
-    PaddingTop=UDim.new(0, 6), PaddingBottom=UDim.new(0, 7), PaddingLeft=UDim.new(0, 10), PaddingRight=UDim.new(0, 10)
-}
-
-, aj)local jm=_:Label(aj, {
-    Text=nr, TextColor3=Z.White, LayoutOrder=1, Size=UDim2.new(1, 0, 0, 14), Name="Title"
-}
-
-)_:AddGradient(jm, 0)local di=_:Label(aj, {
-    Font=Enum.Font.Gotham, Text=tostring(ns), TextColor3=Z.Sub, TextSize=10, TextWrapped=true, TextYAlignment=Enum.TextYAlignment.Top, LayoutOrder=2, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 12), Name="Body"
-}
-
-)return aj,
-di end;
-function le:AddParagraph(nt)local nu,
-di=np(nt, "Paragraph", "Paragraph")return {
-    Paragraph=nu,
-    Set=function(cR)di.Text=tostring(cR)end
-}
-
-end;
-function le:AddReadMe(nv)local nw=np(nv, "Read Me", "ReadMe")return {
-    ReadMe=nw
-}
-
-end;
-function le:AddSeparator(nx)if type(nx)=="string"then nx= {
-    nx
-}
-
-end;
-local ny=nx and(nx[1]or nx.Name)or""local hf=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 0, 12), Name="Separator"
-}
-
-, l7)lc(hf)if ny~=""then local nz=_:Label(hf, {
-    Text=ny, TextColor3=Z.Sub, TextSize=9, TextXAlignment=Enum.TextXAlignment.Center, AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 1, 0), Name="SepLabel"
-}
-
-)local nA=nz.TextBounds.X/2+8;
-for I,
-nB in ipairs( {
-    -1, 1
-}
-
-)do _:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.88, BorderSizePixel=0, AnchorPoint=Vector2.new(nB==-1 and 1 or 0, 0.5), Position=UDim2.new(0.5, nB*nA, 0.5, 0), Size=UDim2.new(0.5, -nA, 0, 1), Name="SepLine"
-}
-
-, hf)end else _:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.88, BorderSizePixel=0, AnchorPoint=Vector2.new(0, 0.5), Position=UDim2.new(0, 0, 0.5, 0), Size=UDim2.new(1, 0, 0, 1), Name="SepLine"
-}
-
-, hf)end;
-return {
-    Separator=hf
-}
-
-end;
-function le:AddLine()local nC=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Size=UDim2.new(1, 0, 0, 1), Name="Line"
-}
-
-, l7)lc(nC)_:Create("UIGradient", {
-    Color=_.GradientWhite, Transparency=NumberSequence.new( {
-        NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.5), NumberSequenceKeypoint.new(1, 1)
-    }
-    )
-}
-
-, nC)return {
-    Line=nC
-}
-
-end;
-function le:AddSocial(nD)local nE=nD[1]or nD.Name or"Social"local nF=nD[2]or nD.Url or""local nG=nD[3]or nD.Icon or""local hf,
-nH=_:Card(l7, 28, nE.."Social", true)lc(hf)if nG~=""then _:Create("ImageLabel", {
-    Image=nG, AnchorPoint=Vector2.new(0, 0.5), BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 10, 0.5, 0), Size=UDim2.new(0, 14, 0, 14), Name="SocialIcon"
-}
-
-, hf)end;
-_:Label(hf, {
-    Text=nE, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, nG~=""and 32 or 10, 0, 0), Size=UDim2.new(1, nG~=""and-38 or-16, 1, 0), Name="SocialLabel"
-}
-
-)_:Hover(hf, nH)hf.Activated:Connect(function()ar(hf)if nF==""then return end;
-local k=pcall(function()game:GetService("GuiService"):OpenBrowserWindow(nF)end)if not k and setclipboard then pcall(setclipboard, nF)eq:SetNotification( {
-    Content="Link copied: "..nF
-}
-
-)end end)h6(nE, hf, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Social=hf
-}
-
-end;
-function le:AddCopyGroup(nI)local nJ=nI[1]or nI.Name or"Copy Group"local nK=nI[2]or nI.Text or""local nL,
-nM=_:Card(l7, 28, nJ.."Copy", false)lc(nL)_:Label(nL, {
-    Text=nJ, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 0), Size=UDim2.new(1, -72, 1, 0), Name="CopyLabel"
-}
-
-)local nN=_:Create("TextButton", {
-    Font=Enum.Font.GothamBold, Text="Copy", TextColor3=Z.White, TextSize=10, AutoButtonColor=false, BackgroundColor3=Z.Field, BorderSizePixel=0, ClipsDescendants=true, AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -8, 0.5, 0), Size=UDim2.new(0, 48, 0, 18), Name="CopyBtn"
-}
-
-, nL)_:Corner(nN, 6)local nO=_:Stroke(nN, Z.White, 0.85, 1)nN.MouseEnter:Connect(function()_:Tween(nO, 0.15, {
-    Transparency=0.4
-}
-
-)end)nN.MouseLeave:Connect(function()_:Tween(nO, 0.2, {
-    Transparency=0.85
-}
-
-)end)nN.Activated:Connect(function()
-    ar(nN)
-    local ok=false
-    if type(setclipboard)=="function" then ok=pcall(setclipboard,tostring(nK)) end
-    eq:SetNotification({Content=ok and "Copied to clipboard" or "Clipboard is unavailable"})
-end)_:Hover(nL, nM)h6(nJ, nL, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    CopyGroup=nL,
-    Set=function(cR)nK=tostring(cR)end
-}
-
-end;
-function le:AddColorPicker(nP)local nQ=nP[1]or nP.Name or"Color"local cL=jb(nP[2]or nP.Default)or Color3.fromRGB(255, 255, 255)local li=nP[3]or nP.Callback or function()end;
-local nR,
-nS=_:Card(l7, 28, nQ.."ColorPicker", true)lc(nR)_:Label(nR, {
-    Text=nQ, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 0), Size=UDim2.new(1, -118, 1, 0), Name="ColorLabel"
-}
-
-)local nT=_:Create("Frame", {
-    AnchorPoint=Vector2.new(1, 0.5), BackgroundColor3=cL, BorderSizePixel=0, Position=UDim2.new(1, -9, 0.5, 0), Size=UDim2.new(0, 30, 0, 15), Name="Swatch"
-}
-
-, nR)_:Corner(nT, 5)_:Stroke(nT, Z.White, 0.6, 1)local nU=_:Label(nR, {
-    Font=Enum.Font.GothamMedium, Text=j6(cL), TextColor3=Z.Sub, TextSize=10, TextXAlignment=Enum.TextXAlignment.Right, AnchorPoint=Vector2.new(1, 0.5), Position=UDim2.new(1, -46, 0.5, 0), Size=UDim2.new(0, 60, 1, 0), Name="ColorHex"
-}
-
-)local nV=cL;
-local function mG(aN)nV=aN;
-nT.BackgroundColor3=aN;
-nU.Text=j6(aN)end;
-local nW=false;
-local function nX()nW=true;
-jd().Open( {
-    Title=nQ, Color=nV, OnChange=function(aN)mG(aN)task.spawn(li, aN)end, OnDone=function()nW=false end, OnCancel=function()nW=false end
-}
-
-)end;
-nR.Activated:Connect(function()ar(nR)nX()end)_:Hover(nR, nS)h6(nQ, nR, ld, k_, la, kX)return {
-    ColorPicker=nR,
-    Set=function(fc)local aN=jb(fc)if aN then mG(aN)task.spawn(li, aN)end end,
-    Get=function()return nV end,
-    Open=nX,
-    Close=function()if nW and jc then jc.Close(true)end end
-}
-
-end;
-function le:AddLabel(nY)if type(nY)=="string"then nY= {
-    nY
-}
-
-end;
-local nZ=tostring(nY[1]or nY.Text or nY.Name or"")local nC=_:Card(l7, 28, "Label", false)lc(nC)nC.AutomaticSize=Enum.AutomaticSize.Y;
-_:Create("UIPadding", {
-    PaddingTop=UDim.new(0, 7), PaddingBottom=UDim.new(0, 7), PaddingLeft=UDim.new(0, 10), PaddingRight=UDim.new(0, 10)
-}
-
-, nC)local cR=_:Label(nC, {
-    Font=Enum.Font.GothamMedium, Text=nZ, TextColor3=Z.Text, TextSize=11, TextWrapped=true, TextYAlignment=Enum.TextYAlignment.Top, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 14), Name="LabelText"
-}
-
-)return {
-    Label=nC,
-    Set=function(gv)cR.Text=tostring(gv)end,
-    SetText=function(gv)cR.Text=tostring(gv)end,
-    Get=function()return cR.Text end
-}
-
-end;
-function le:AddProgress(k8)local n_=k8[1]or k8.Name or"Progress"local o0=k8[2]or k8.Default or 0;
-local o1=k8[3]or k8.Max or 100;
-if o1<=0 then o1=100 end;
-local nu,
-kj=_:Card(l7, 36, n_.."Progress", false)lc(nu)_:Label(nu, {
-    Text=n_, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 10, 0, 4), Size=UDim2.new(1, -70, 0, 14), Name="ProgressLabel"
-}
-
-)local lZ=_:Label(nu, {
-    Text="0%", TextColor3=Z.White, TextXAlignment=Enum.TextXAlignment.Right, Position=UDim2.new(1, -60, 0, 4), Size=UDim2.new(0, 50, 0, 14), Name="ProgressValue"
-}
-
-)local o2=_:Create("Frame", {
-    BackgroundColor3=Z.Off, BorderSizePixel=0, Position=UDim2.new(0, 10, 1, -13), Size=UDim2.new(1, -20, 0, 5), Name="ProgressTrack"
-}
-
-, nu)_:Round(o2)local lC=_:Create("Frame", {
-    BackgroundColor3=Z.White, BorderSizePixel=0, Size=UDim2.new(0, 0, 1, 0), Name="ProgressFill"
-}
-
-, o2)_:Round(lC)_:AddGradient(lC, 0)local fc=0;
-local function o3(l)fc=math.clamp(tonumber(l)or 0, 0, o1)local o4=fc/o1;
-lZ.Text=tostring(math.floor(o4*100+0.5)).."%"_:Tween(lC, 0.25, {
-    Size=UDim2.new(o4, 0, 1, 0)
-}
-
-)end;
-o3(o0)_:Hover(nu, kj)h6(n_, nu, ld, k_, function()if kY.Group then kY.Group:Expand()end;la()end, kX)return {
-    Progress=nu,
-    Set=o3,
-    Get=function()return fc end
-}
-
-end;
-function le:AddConfigManager(o5)if type(o5)=="string"then o5= {
-    o5
-}
-
-end;
-o5=o5 or {}
-
-local o6=o5[1]or o5.Name or"Configs"local fE=eq;
-local ej=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 0), Name=o6 .."ConfigManager"
-}
-
-, l7)_:Create("UIListLayout", {
-    Padding=UDim.new(0, 4), SortOrder=Enum.SortOrder.LayoutOrder
-}
-
-, ej)lc(ej)local bv=0;
-local function o7(aj)bv=bv+1;
-aj.Parent=ej;
-aj.LayoutOrder=bv end;
-local function o8(cK, cR)fE:SetNotification( {
-    Type=cK, Content=cR
-}
-
-)end;
-local o9=le:AddInput( {
-    Name=o5.InputName or"Config name", Placeholder="Type a name to save...", Default=""
-}
-
-)o7(o9.Input.Parent)local oa=false;
-local ob;
-ob=le:AddDropdown( {
-    Name=o5.DropdownName or"Saved configs", Options=fE: GetConfigs(), Deletable=true, Empty="No saved configs yet", Filter=false, OnDelete=function(a0)local aX=fE:DeleteConfig(a0)if aX then o8("success", "Deleted "..tostring(a0))else o8("error", "Could not delete "..tostring(a0))end;
-    return aX end, Callback=function(mC)local aK=mC[1]if aK and oa then o9.Set(aK)end end
-}
-
-)o7(ob.Dropdown)local function e9()local oc=o9.Get()if oc and string.gsub(oc, "%s", "")~=""then return oc end;
-return ob.Get()[1]end;
-local od=false;
-local oe=le:AddButton( {
-    Name="Save config", Description="Shared for accounts using this device and Place ID", Icon="save", Callback=function()local aK=e9()if not aK then o8("warning", "Type a config name first")return end;
-    local aX, n6=fE: SaveConfig(aK)if aX then o8("success", "Saved "..tostring(n6))ob.Set(n6)else o8("error", tostring(n6))end end
-}
-
-)o7(oe.Button)local of=le:AddButton( {
-    Name="Load config", Description="Applies the selected config", Icon="download", Callback=function()if od then return end;
-    local aK=ob.Get()[1]or e9()if not aK then o8("warning", "Select a config first")return end;
-    od=true;
-    local aX, fa=fE: LoadConfig(aK, function(fr, n6)od=false;
-    if fr then o8("success", "Loaded "..tostring(n6))else o8("error", tostring(n6))end end)if not aX then od=false;
-    o8("error", tostring(fa))end end
-}
-
-)o7(of.Button)local og=le:AddButton( {
-    Name="Refresh list", Description="Rescan saved configs", Icon="refresh-cw", Callback=function()fE: RescanConfigs(function()ob.Refresh(fE:GetConfigs(), true)o8("info", "Found "..tostring(#fE:GetConfigs()).." config(s)")end, true)end
-}
-
-)o7(og.Button)local oh;
-oh=le:AddToggle( {
-    Name="Auto load on start", Default=fE: GetAutoLoad()~=nil, Content="Loads this config when the script runs", Callback=function(eP)if not oa then return end;
-    if eP then local aK=ob.Get()[1]or e9()if not aK then o8("warning", "Select a config first")oh.Set(false)return end;
-    fE: SetAutoLoad(aK)else fE:SetAutoLoad(nil)end end
-}
-
-)o7(oh.Toggle)local oi;
-oi=le:AddToggle( {
-    Name="Auto save changes", Default=fE: GetAutoSave()~=nil, Content="Saves the selected config when you change settings", Callback=function(eP)if not oa then return end;
-    if eP then local aK=e9()if not aK then o8("warning", "Type or select a config first")oi.Set(false)return end;
-    local aX, n6=fE: SaveConfig(aK)if aX then fE:SetAutoSave(n6)ob.Set(n6)else o8("error", tostring(n6))oi.Set(false)end else fE:SetAutoSave(nil)end end
-}
-
-)o7(oi.Toggle)
-local shareInput=le:AddInput({Name="Config text",Placeholder="Paste or export config text",Default=""})
-o7(shareInput.Frame)
-local shareExport=le:AddButton({Name="Export config text",Description="Creates shareable text from current flags",Icon="upload",Callback=function()
-    local ok,value=fE:ExportConfigText()
-    if ok then shareInput.Set(value);o8("success","Config text created. Copy it to share.") else o8("error",tostring(value)) end
-end})
-o7(shareExport.Button)
-local shareCopy=le:AddButton({Name="Copy config text",Icon="copy",Callback=function()
-    local text=shareInput.Get()
-    if text=="" then o8("warning","Export or paste config text first.");return end
-    local ok=type(setclipboard)=="function" and pcall(setclipboard,text)
-    o8(ok and "success" or "error",ok and "Config text copied." or "Clipboard is unavailable; select and copy the text manually.")
-end})
-o7(shareCopy.Button)
-local shareImport=le:AddButton({Name="Import config text",Description="Applies shared settings to matching flags",Icon="download",
-    Confirm={Title="Import config",Content="Pengaturan yang diimpor bisa mengaktifkan fitur. Lanjutkan?",ConfirmText="Import",CancelText="Cancel"},
-    Callback=function()local ok,msg=fE:ImportConfigText(shareInput.Get());o8(ok and "success" or "error",tostring(msg))end})
-o7(shareImport.Button)
-local oj=le:AddLabel( {
-    "Configs are stored per Place ID and shared across accounts on this device."
-}
-
-)o7(oj.Label)local ok=fE:OnConfigsChanged(function()if ej.Parent then ob.Refresh(fE:GetConfigs(), true)end end)ej.Destroying:Connect(function()ok.Disconnect()end)oa=true;
-fE:RescanConfigs(function()if not ej.Parent then return end;
-ob.Refresh(fE:GetConfigs(), true)local ol=fE:GetAutoLoad()if ol then for I, aK in ipairs(fE:GetConfigs())do if aK==ol then ob.Set(aK)break end end end end)if o5.AutoLoad~=false and not fE.AutoLoadStarted then fE.AutoLoadStarted=true;
-fE.AutoLoading=true;
-task.spawn(function()task.wait(tonumber(o5.AutoLoadDelay)or 1.2)fE:LoadAutoConfig(function(aX, n6)fE.AutoLoading=false;
-fE.Armed=true;
-if aX then o8("success", "Auto loaded "..tostring(n6))end end)end)end;
-return {
-    ConfigManager=ej,
-    Save=function(aK)return fE: SaveConfig(aK or e9())end, Load=function(aK, k5)return fE:LoadConfig(aK or ob.Get()[1], k5)end, Refresh=function()ob.Refresh(fE:GetConfigs(), true)end
-}
-
-end;
-local om= {
-    AddButton="Button",
-    AddToggle="Toggle",
-    AddSlider="Slider",
-    AddInput="Input",
-    AddDropdown="Dropdown",
-    AddKeybind="Keybind",
-    AddParagraph="Paragraph",
-    AddReadMe="ReadMe",
-    AddSeparator="Separator",
-    AddLine="Line",
-    AddSocial="Social",
-    AddCopyGroup="CopyGroup",
-    AddColorPicker="ColorPicker",
-    AddLabel="Label",
-    AddProgress="Progress",
-    AddConfigManager="ConfigManager"
-}
-
-local on= {
-    AddToggle="toggle",
-    AddSlider="slider",
-    AddInput="input",
-    AddDropdown="dropdown",
-    AddKeybind="keybind",
-    AddColorPicker="color"
-}
-
-local function oo(l)return l end;
-local op= {
-    toggle= {
-        oo,
-        function(l)return l==true end
-    }
-    ,
-    slider= {
-        oo,
-        function(l)return tonumber(l)end
-    }
-    ,
-    input= {
-        oo,
-        function(l)return tostring(l)end
-    }
-    ,
-    dropdown= {
-        oo,
-        function(l)return l end
-    }
-    ,
-    keybind= {
-        function(l)return l.Name end,
-        function(l)return l end
-    }
-    ,
-    color= {
-        function(p)return string.format("#%02X%02X%02X", math.floor(p.R*255+0.5), math.floor(p.G*255+0.5), math.floor(p.B*255+0.5))end,
-        function(l)return l end
-    }
-}
-
-local oq= {
-    AddToggle=3,
-    AddSlider=5,
-    AddInput=4,
-    AddDropdown=4,
-    AddKeybind=3,
-    AddColorPicker=3
-}
-
-for ot,
-cF in pairs(om)do local ou=le[ot]le[ot]=function(self, ov)
-local ow=oq[ot]
-if ow and type(ov)=="table" then
-    local ox={} for key,value in pairs(ov) do ox[key]=value end
-    local name=tostring(ov[1] or ov.Name or ot)
-    local callback=ov[ow] or ov.Callback
-     
-    if ot=="AddButton" and type(ov[2])=="function" then
-        ox[2]=VLHWrapCallback(ov[2],ot,name,ov.Flag)
-    else
-        local wrapped=VLHWrapCallback(callback,ot,name,ov.Flag)
-        if wrapped then ox[ow]=wrapped;ox.Callback=wrapped end
-    end
-    if ot=="AddKeybind" then
-        if type(ov.OnPress)=="function" then ox.OnPress=VLHWrapCallback(ov.OnPress,"OnPress",name,false)
-        elseif type(ov.Pressed)=="function" then ox.Pressed=VLHWrapCallback(ov.Pressed,"OnPress",name,false) end
-    end
-    ov=ox
-end
-local b8=ou(self, ov)local aj=b8[cF]if ot=="AddInput" and aj then aj=aj.Parent end;b8.Frame=aj;
-b8.SetVisible=function(eP)if aj and aj.Parent then aj.Visible=eP and true or false end end;
-local oA=type(ov)=="table"and ov.Flag or nil;
-b8.Destroy=function()if oA and eq.Elements[oA]and eq.Elements[oA].Owner==b8 then eq.Elements[oA]=nil end;
-if aj and aj.Parent then aj:Destroy()end end;
-local options=type(ov)=="table" and ov or {}
-local canReset=ot=="AddToggle" or ot=="AddSlider" or ot=="AddInput" or ot=="AddDropdown" or ot=="AddKeybind" or ot=="AddColorPicker"
-local defaultValue
-if ot=="AddToggle" then defaultValue=options[2]; if defaultValue==nil then defaultValue=options.Default end; defaultValue=defaultValue==true
-elseif ot=="AddSlider" then defaultValue=options[4]; if defaultValue==nil then defaultValue=options.Default end; if defaultValue==nil then defaultValue=options[2] or options.Min or 0 end
-elseif ot=="AddInput" then defaultValue=options[3]; if defaultValue==nil then defaultValue=options.Default or "" end
-elseif ot=="AddDropdown" then defaultValue=options[3]; if defaultValue==nil then defaultValue=options.Default end
-elseif ot=="AddKeybind" then defaultValue=options[2] or options.Default or Enum.KeyCode.E
-elseif ot=="AddColorPicker" then defaultValue=options[2] or options.Default or Color3.fromRGB(255,255,255) end
-if type(defaultValue)=="table" then local copy={} for n,v in ipairs(defaultValue) do copy[n]=v end defaultValue=copy end
-if canReset then
-    b8.Reset=function()
-        if ot=="AddDropdown" and defaultValue==nil then b8.Clear() else b8.Set(defaultValue) end
-         
-        if ot=="AddInput" then local cb=options[4] or options.Callback; if type(cb)=="function" then task.spawn(cb,tostring(defaultValue)) end end
-    end
-end
-if aj and aj:IsA("GuiObject") then
-    local info=type(options.Info)=="string" and options.Info or ""
-    local hasInfo=info:match("%S")~=nil
-    local showReset=canReset and options.Reset==true
-    if hasInfo or showReset then
-        local controlsLeft=(ot=="AddInput" or ot=="AddDropdown") and 0.55 or 1
-        local baseOffset=(controlsLeft==1) and -82 or -24
-        local function smallAction(text, offset, color)
-            local action=_:Create("TextButton",{
-                Name=text=="!" and "FeatureInfo" or "FeatureReset", Text=text,
-                Font=Enum.Font.GothamBold, TextSize=10, TextColor3=color,
-                AutoButtonColor=false, BackgroundColor3=Z.Field, BorderSizePixel=0,
-                AnchorPoint=Vector2.new(1,0), Position=UDim2.new(controlsLeft,offset,0,4),
-                Size=UDim2.fromOffset(18,18), ZIndex=4
-            },aj)
-            _:Round(action)_:Stroke(action,color,0.5,1)
-            return action
-        end
-        if hasInfo then
-            local infoControl=smallAction("!",baseOffset,Color3.fromRGB(91,175,235))
-            infoControl.Activated:Connect(function()fL:Dialog({Title=tostring(options.Name or options[1] or "Info"),Content=info})end)
-            b8.InfoButton=infoControl
-        end
-        if showReset then
-            local resetControl=smallAction("↺",baseOffset-(hasInfo and 22 or 0),Z.Sub)
-            resetControl.Activated:Connect(function()b8.Reset()end)
-            b8.ResetButton=resetControl
-        end
-         
-        local used=(hasInfo and 22 or 0)+(showReset and 22 or 0)
-        for _,child in ipairs(aj:GetChildren()) do
-            if child:IsA("TextLabel") and (child.Name=="ToggleLabel" or child.Name=="ToggleDesc" or child.Name=="InputLabel" or child.Name=="InputDesc" or child.Name=="BtnLabel" or child.Name=="BtnDesc" or child.Name=="SliderLabel") then
-                local size=child.Size
-                child.Size=UDim2.new(size.X.Scale,size.X.Offset-used,size.Y.Scale,size.Y.Offset)
-            end
-        end
-        if ot=="AddDropdown" then
-            local header=aj:FindFirstChild("DropdownBtn")
-            if header then for _,child in ipairs(header:GetChildren()) do
-                if child:IsA("TextLabel") and (child.Name=="DdLabel" or child.Name=="DdDesc") then
-                    local size=child.Size
-                    child.Size=UDim2.new(size.X.Scale,size.X.Offset-used,size.Y.Scale,size.Y.Offset)
+    local rerollRequested
+
+    if State.AutoReroll and questData.FreeRoll == true then
+        for _, value15 in ipairs({ "Gold", "Huge", "Large", "BigMutated", "Silver" }) do
+            for key9, value16 in pairs(questData.Slots) do
+                if
+                    type(value16) == "table"
+                    and value16.Id == value15
+                    and (tonumber(value16.Got) or 0) == 0
+                then
+                    rerollRequested = cachedQuestJson
+                    fireRemote("Bounty", "Reroll", tonumber(key9))
+
+                    local rerollConfirmed = waitUntil(function()
+                        getDailyQuests()
+                        return cachedQuestJson ~= rerollRequested
+                    end, 3)
+
+                    appendLog("Reroll quest %s: %s", value15, rerollConfirmed and "OK" or "UNCHANGED")
+                    return rerollConfirmed
                 end
-            end end
-        end
-    end
-    if not b8.SetLoading then
-        local mark=_:Label(aj,{Name="LoadingMark",Text="...",TextColor3=Color3.fromRGB(55,205,145),TextSize=11,
-            AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-4,0,1),Size=UDim2.fromOffset(18,14),Visible=false})
-        b8.SetLoading=function(value)if mark.Parent then mark.Visible=value==true end end
-    end
-end
-local cK=on[ot]if cK and oA then local oB=op[cK]local oC=oB[2]if cK=="color"then oC=function(l)local j8=string.match(tostring(l), "^#?(%x%x%x%x%x%x)$")if not j8 then return nil end;
-return Color3.fromRGB(tonumber(string.sub(j8, 1, 2), 16), tonumber(string.sub(j8, 3, 4), 16), tonumber(string.sub(j8, 5, 6), 16))end elseif cK=="keybind"then oC=function(l)local k,
-cF=pcall(function()return Enum.KeyCode[tostring(l)]end)return k and cF or nil end end;
-eq.Elements[tostring(oA)]= {
-    Owner=b8,
-    Get=b8.Get,
-    Set=b8.Set,
-    Encode=oB[1],
-    Decode=oC,
-    OnImport=ot=="AddInput" and function(value)
-        local callback=type(ov)=="table" and (ov[4] or ov.Callback) or nil
-        if type(callback)=="function" then task.spawn(callback,value) end
-    end or nil
-}
-
-end;
-return b8 end end;
- 
-le.VLHButton=le.AddButton
-le.VLHToggle=le.AddToggle
-le.VLHSlider=le.AddSlider
-le.VLHInput=le.AddInput
- 
-le.AddTextBox=le.AddInput
-le.AddTextbox=le.AddInput
-le.VLHTextBox=le.AddInput
-le.VLHTextbox=le.AddInput
-le.VLHDropdown=le.AddDropdown
-le.VLHSearchDropdown=le.AddSearchDropdown
-le.VLHMultiDropdown=le.AddMultiDropdown
-le.VLHDoubleDropdown=le.AddDoubleDropdown
-le.VLHAddDoubleDropdown=le.AddDoubleDropdown
-le.VLHMedia=le.AddMedia
-le.VLHBanner=le.AddBanner
-le.VLHLogo=le.AddLogo
-le.VLHKeybind=le.AddKeybind
-le.VLHParagraph=le.AddParagraph
-le.VLHReadMe=le.AddReadMe
-le.VLHSeparator=le.AddSeparator
-le.VLHLine=le.AddLine
-le.VLHSocial=le.AddSocial
-le.VLHCopyGroup=le.AddCopyGroup
-le.VLHColorPicker=le.AddColorPicker
-le.VLHLabel=le.AddLabel
-le.VLHProgress=le.AddProgress
-le.VLHConfigManager=le.AddConfigManager
- 
-function le:AddPresetManager(options)
-    options=type(options)=="table" and options or {}
-    local selector=self:AddDropdown({
-        Name=options.Name or "Preset",Description=options.Description or "Pilih preset untuk game ini",
-        Options=eq:GetPresets(),Default=options.Default,Empty="Belum ada preset",Filter=false
-    })
-    local function apply(name)
-        name=name or (selector.Get()[1])
-        if not name then return false,"Pilih preset terlebih dahulu." end
-        local ok,result=eq:ApplyPreset(name)
-        if type(options.OnApply)=="function" then pcall(options.OnApply,ok,name,result) end
-        return ok,result
-    end
-    local button=self:AddButton({
-        Name=options.ButtonName or "Apply preset",Icon="check",
-        Confirm=options.Confirm,Callback=function()
-            local ok,result=apply()
-            local message=ok and "Preset diterapkan." or (type(result)=="string" and result or "Preset gagal atau tidak ada flag yang cocok.")
-            eq:SetNotification({Type=ok and "success" or "warning",Content=message})
-        end
-    })
-    return {
-        Dropdown=selector,Button=button,
-        Apply=apply,
-        Refresh=function()selector.Refresh(eq:GetPresets(),true)end
-    }
-end
-le.VLHPresetManager=le.AddPresetManager
- 
- 
-function le:AddRow()
-    local rowFrame=_:Create("Frame", {
-        BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y,
-        Size=UDim2.new(1,0,0,0), Name="TwoColumnRow"
-    },l7)
-    lc(rowFrame)
-    _:Create("UIListLayout", {
-        FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder,
-        VerticalAlignment=Enum.VerticalAlignment.Top, Padding=UDim.new(0,6)
-    },rowFrame)
-    local row={Frame=rowFrame,Count=0}
-    for method in pairs(om) do
-        row[method]=function(self, config)
-            if self.Count>=2 then error("AddRow supports at most two controls",2) end
-            local item=le[method](le,config)
-            if not item or not item.Frame then return item end
-            self.Count=self.Count+1
-            local cell=_:Create("Frame", {
-                BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y,
-                Size=UDim2.new(0.5,-3,0,0), LayoutOrder=self.Count, Name="Column"
-            },rowFrame)
-            _:Create("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder},cell)
-            item.Frame.Parent=cell
-            return item
-        end
-    end
-    row.VLHButton=row.AddButton
-    row.VLHToggle=row.AddToggle
-    row.VLHSlider=row.AddSlider
-    row.VLHInput=row.AddInput
-    row.AddTextBox=row.AddInput
-    row.AddTextbox=row.AddInput
-    row.VLHTextBox=row.AddInput
-    row.VLHTextbox=row.AddInput
-    row.VLHDropdown=row.AddDropdown
-    return row
-end
-le.VLHRow=le.AddRow
-function le:SetOpen(eP)l9(eP==true, true)end;
-function le:SetTitle(gz)l6.Text=tostring(gz)end;
-return le end;
- 
-local subTabs={}
-local persistenceEnabled=ew.SaveSubTabs~=false
-local rememberKey=tostring(ew.SubTabKey or fF).."::"..tostring(kO)
-local rememberFile="VLH_SubTabs_"..tostring(i.UserId).."_"..tostring(game.PlaceId)..".json"
-eq._SubTabMemory=eq._SubTabMemory or {}
-if persistenceEnabled and not eq._SubTabMemoryLoaded then
-    eq._SubTabMemoryLoaded=true
-    if type(readfile)=="function" and type(isfile)=="function" then
-        pcall(function()
-            if isfile(rememberFile) then
-                local saved=f:JSONDecode(readfile(rememberFile))
-                if type(saved)=="table" then for key,value in pairs(saved) do
-                    if type(key)=="string" and type(value)=="string" then eq._SubTabMemory[key]=value end
-                end end
             end
-        end)
-    end
-end
-local savedSubTab=persistenceEnabled and eq._SubTabMemory[rememberKey] or nil
-local function rememberSubTab(name)
-    if not persistenceEnabled then return end
-    eq._SubTabMemory[rememberKey]=name
-    if type(writefile)=="function" then pcall(function()writefile(rememberFile,f:JSONEncode(eq._SubTabMemory))end) end
-end
-local activeSubTab=nil
-local subTabBar=nil
-local subTabPages=nil
-local function ensureSubTabLayout()
-    if subTabBar then return end
-    subTabBar=_:Create("ScrollingFrame", {
-        Name="SubTabBar", Active=true, BackgroundTransparency=1, BorderSizePixel=0,
-        Size=UDim2.new(1,-2,0,38), LayoutOrder=0,
-        CanvasSize=UDim2.new(0,0,0,0), AutomaticCanvasSize=Enum.AutomaticSize.X,
-        ScrollingDirection=Enum.ScrollingDirection.X, ScrollBarThickness=0
-    },kX)
-    _:Create("UIListLayout", {
-        FillDirection=Enum.FillDirection.Horizontal, SortOrder=Enum.SortOrder.LayoutOrder,
-        VerticalAlignment=Enum.VerticalAlignment.Center, Padding=UDim.new(0,5)
-    },subTabBar)
-    subTabPages=_:Create("Frame", {
-        Name="SubTabPages", BackgroundTransparency=1, BorderSizePixel=0,
-        AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1,0,0,0), LayoutOrder=1
-    },kX)
-    _:Create("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder},subTabPages)
-end
-function kY:AddSubTab(config, icon)
-    config=normalizeVLHTabConfig(config,icon)
-    local name=tostring(config.Name or config.Title or config[1] or "Sub Tab")
-    local iconValue=config.Icon or config[2]
-    ensureSubTabLayout()
-    local button=_:Create("TextButton", {
-        Name="SubTab_"..name, Text="", AutoButtonColor=false,
-        BackgroundColor3=Color3.fromRGB(35,35,35), BackgroundTransparency=1,
-        BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.X,
-        Size=UDim2.new(0,0,0,32), LayoutOrder=#subTabs+1
-    },subTabBar)
-    _:Corner(button,16)
-    local outline=_:Stroke(button,Z.White,0.88,1)
-    outline.Enabled=false
-    _:Create("UIListLayout", {FillDirection=Enum.FillDirection.Horizontal,
-        SortOrder=Enum.SortOrder.LayoutOrder, VerticalAlignment=Enum.VerticalAlignment.Center,
-        Padding=UDim.new(0,6)},button)
-    _:Create("UIPadding", {PaddingLeft=UDim.new(0,12), PaddingRight=UDim.new(0,12)},button)
-    local iconObj=nil
-    if iconValue and iconValue~="" and iconValue~=false then
-        iconObj=_:MakeIcon(button,iconValue,{Size=UDim2.fromOffset(16,16),Color=Z.Sub,Name="SubTabIcon"})
-        if iconObj and iconObj.Instance then iconObj.Instance.LayoutOrder=1 end
-    end
-    local label=_:Label(button, {
-        Text=name, Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Z.Sub,
-        AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0,0,0,18),
-        LayoutOrder=2, Name="SubTabLabel"
-    })
-    local badge=_:Create("TextLabel", {
-        Name="SubTabBadge", Font=Enum.Font.GothamBold, TextSize=9,
-        TextColor3=Z.Text, BackgroundColor3=Color3.fromRGB(55,55,55),
-        BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.X,
-        Size=UDim2.new(0,0,0,16), LayoutOrder=3, Visible=false, Text=""
-    },button)
-    _:Corner(badge,6)
-    _:Create("UIPadding",{PaddingLeft=UDim.new(0,5),PaddingRight=UDim.new(0,5)},badge)
-    local page=_:Create("Frame", {
-        Name="SubTabPage_"..name, BackgroundTransparency=1, BorderSizePixel=0,
-        AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1,0,0,0),
-        LayoutOrder=#subTabs+1, Visible=false
-    },subTabPages)
-    _:Create("UIListLayout", {Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder},page)
-    local sub={Name=name, Button=button, Frame=page, _SectionParent=page}
-    local function selectSub(persist)
-        if activeSubTab then
-            activeSubTab.Frame.Visible=false
-            activeSubTab.Button.BackgroundTransparency=1
-            activeSubTab._Outline.Enabled=false
-            activeSubTab._Label.TextColor3=Z.Sub
-            if activeSubTab._Icon then activeSubTab._Icon.SetColor(Z.Sub,true) end
         end
-        activeSubTab=sub
-        page.Visible=true
-        button.BackgroundTransparency=0
-        outline.Enabled=true
-        label.TextColor3=Color3.fromRGB(55,205,145)
-        if iconObj then iconObj.SetColor(Z.White,true) end
-        if persist~=false then rememberSubTab(name) end
     end
-    function sub:SetBadge(value)
-        local text=value~=nil and tostring(value) or ""
-        badge.Text=text
-        badge.Visible=text:match("%S")~=nil
-    end
-    sub:SetBadge(config.Badge)
-    sub._Outline=outline
-    sub._Label=label
-    sub._Icon=iconObj
-    sub._SearchSelect=function() if k_()~=false then selectSub() end end
-    function sub:AddSection(sectionConfig)
-        return kY.AddSection(self,sectionConfig)
-    end
-    sub.VLHSection=sub.AddSection
-    function sub:Select() if k_()==false then return false end;selectSub();return true end
-    button.Activated:Connect(function() selectSub() end)
-    table.insert(subTabs,sub)
-    if #subTabs==1 or savedSubTab==name then selectSub(false) end
-    return sub
+
+    return true
 end
-function kY:SelectSubTab(name)
-    for index,sub in ipairs(subTabs) do
-        if sub.Name==name or index==name then return sub:Select()~=false end
+
+local function getRecentWantedStage()
+    local reachEdge, want = getReachableStage()
+
+    if State.want and os.clock() - State.wantAt < 2 then
+        want = State.want
+    end
+
+    return reachEdge, want
+end
+
+local herdEntries = {}
+
+local function cacheHerdEntry(entry)
+    if type(entry) == "table" and entry.Id and entry.Stage and entry.T0 and not caughtHerdIds[entry.Id] then
+        herdEntries[entry.Id] = entry
+    end
+end
+
+local function getHerdPosition(entry)
+    local world = workspace
+    local ok14, pose = pcall(Modules.Herd.pose, entry, world:GetServerTimeNow())
+    return ok14 and pose and pose.Position or nil
+end
+
+local function getWatchedStageIds(reachEdge)
+    local stageIdsToWatch = {}
+    local seen4 = {}
+
+    local function addWatchedStage(key10)
+        if key10 and not seen4[key10] and #stageIdsToWatch < 6 then
+            seen4[key10] = true
+            stageIdsToWatch[#stageIdsToWatch + 1] = key10
+        end
+    end
+
+    local loadedStages = getLoadedStages()
+
+    local function findStageIndexAtZ(worldZ)
+        for _, value17 in ipairs(loadedStages) do
+            if worldZ >= value17.from and worldZ < value17.to then
+                return value17.i
+            end
+        end
+    end
+
+    addWatchedStage(findStageIndexAtZ(reachEdge - 0.01))
+    addWatchedStage(findStageIndexAtZ(reachEdge - 100))
+
+    local currentCamera = workspace.CurrentCamera
+    local z2 = currentCamera and currentCamera.CFrame.Position.Z or 24
+    local nearbyStageDistances = {}
+
+    for _, value18 in ipairs(loadedStages) do
+        local stageCenterOffset = (value18.from + value18.to) / 2 - z2
+
+        if stageCenterOffset > -120 and stageCenterOffset < 450 then
+            nearbyStageDistances[#nearbyStageDistances + 1] = { value18.i, math.abs(stageCenterOffset) }
+        end
+    end
+
+    table.sort(nearbyStageDistances, function(leftStage, rightStage)
+        return leftStage[2] < rightStage[2]
+    end)
+
+    for _, value19 in ipairs(nearbyStageDistances) do
+        addWatchedStage(value19[1])
+    end
+
+    return stageIdsToWatch
+end
+
+local function hasRenderedHerdInStage(stage)
+    local herdView = workspace:FindFirstChild("HerdView")
+    local iterateHerdModels = ipairs
+
+    for _, herdModel in iterateHerdModels(herdView and herdView:GetChildren() or {}) do
+        if herdModel:GetAttribute("HerdId") then
+            local ok15, result9 = pcall(function()
+                return herdModel:GetPivot().Position
+            end)
+
+            if ok15 and result9.Z >= stage.from and result9.Z < stage.to then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- 7. Target selection and shooting
+local function selectBestTarget(all2, searchAllStages)
+    if State.AutoKaitun or (State.TargetFilter and State.TargetStage ~= "Highest reachable") then
+        searchAllStages = true
+    end
+    local herdView2 = workspace:FindFirstChild("HerdView")
+    local reachEdge, reachableStage = getReachableStage()
+
+    if not herdView2 or not reachEdge then
+        return nil, "no herd"
+    end
+
+    local count4 = 0
+    local seen5 = {}
+    local count5 = 0
+    local bestTarget
+    local searchStages = searchAllStages and getLoadedStages() or {}
+
+    local function considerTarget(herdId, name2, position, model, entry2)
+        local matchesStage = false
+        local i5 = 0
+
+        if all2 then
+            matchesStage = matchesQuestTarget(all2, name2, position.Z)
+        elseif searchAllStages then
+            for _, value20 in ipairs(searchStages) do
+                if position.Z >= value20.from and position.Z < value20.to then
+                    i5 = value20.i
+                    matchesStage = true
+                end
+            end
+        else
+            matchesStage = reachableStage ~= nil
+                and position.Z >= reachableStage.from
+                and position.Z < reachableStage.to
+        end
+
+        local outsideShootingBounds = not matchesStage
+            or math.abs(position.X) > TIMING.EdgeX
+            or position.Z >= reachEdge - TIMING.RangeMargin
+
+        if outsideShootingBounds then
+            return
+        end
+
+        if not Features.TargetAllowed(name2, position) then
+            return
+        end
+        local rarityRank, tier, cash = getAnimalInfo(name2)
+        local isBetterTarget = not bestTarget or i5 > bestTarget.map
+
+        if bestTarget and i5 == bestTarget.map then
+            isBetterTarget = rarityRank > bestTarget.rank
+                or rarityRank == bestTarget.rank and cash > bestTarget.cash
+        end
+
+        local priority = Features.ActiveTargetPriority()
+        if priority and bestTarget then
+            if priority == "Income" then
+                isBetterTarget = cash > bestTarget.cash
+                    or cash == bestTarget.cash and rarityRank > bestTarget.rank
+            elseif priority == "Nearest" then
+                local root = getCharacterParts()
+                if root then
+                    isBetterTarget = (position - root.Position).Magnitude
+                        < (bestTarget.pos - root.Position).Magnitude
+                end
+            else
+                isBetterTarget = rarityRank > bestTarget.rank
+                    or rarityRank == bestTarget.rank and cash > bestTarget.cash
+            end
+        end
+        if isBetterTarget then
+            bestTarget = {
+                id = herdId,
+                model = model,
+                entry = entry2,
+                name = name2,
+                rank = rarityRank,
+                tier = tier,
+                cash = cash,
+                pos = position,
+                map = i5,
+            }
+        end
+    end
+
+    for _, value21 in ipairs(herdView2:GetChildren()) do
+        local herdId2 = value21:GetAttribute("HerdId")
+
+        if herdId2 then
+            seen5[herdId2] = true
+
+            if not caughtHerdIds[herdId2] and (targetRetryAt[herdId2] or 0) <= os.clock() then
+                local ok16, result10 = pcall(function()
+                    return value21:GetPivot().Position
+                end)
+
+                if ok16 then
+                    count4 = count4 + 1
+                    considerTarget(herdId2, value21.Name, result10, value21)
+                end
+            end
+        end
+    end
+
+    if Modules.Herd and getSilentSnipe() ~= "scope" then
+        for key11, value22 in pairs(herdEntries) do
+            if
+                not seen5[key11]
+                and not caughtHerdIds[key11]
+                and (targetRetryAt[key11] or 0) <= os.clock()
+            then
+                local position = getHerdPosition(value22)
+
+                if position then
+                    count5 = count5 + 1
+                    local stringifyName = tostring
+                    considerTarget(key11, stringifyName(value22.Name), position, nil, value22)
+                end
+            end
+        end
+    end
+
+    local selectedTarget = bestTarget
+    local format = string.format
+    local diagnosticReachEdge = reachEdge
+    return selectedTarget,
+        format(
+            "seen %d+%d, edge=%.0f, map=%s",
+            count4,
+            count5,
+            diagnosticReachEdge,
+            reachableStage and reachableStage.name or "?"
+        )
+end
+
+local function isHuntOpen()
+    local hunt = findPlayerGui("Hunt")
+    return hunt ~= nil and hunt.Enabled == true
+end
+
+local function exitScope(keepScopeActive)
+    if not isHuntOpen() then
+        return
+    end
+
+    if Modules.Scope then
+        pcall(Modules.Scope.exit)
+    end
+
+    if waitUntil(function()
+        return not isHuntOpen()
+    end, 0.3) or keepScopeActive then
+        return
+    end
+
+    local scopeZone3 = findTaggedPart("ScopeZone")
+    local scopeStandingPosition = scopeZone3 and getStandingPosition(scopeZone3)
+
+    if scopeStandingPosition then
+        teleportCharacter(scopeStandingPosition - Vector3.new(0, 0, 20 * getScopeFacingZ(scopeZone3)))
+        local leftScopeLine = waitUntil(function()
+            return not isHuntOpen()
+        end, 1.5)
+
+        if not State.leashLog then
+            State.leashLog = true
+            appendLog("Exit scope by leaving the line: %s", leftScopeLine and "OK" or "NO")
+        end
+    end
+end
+
+local function ensureGunEquipped()
+    if getPlayerAttribute("HeldPet") or getPlayerAttribute("HeldEgg") then
+        fireRemote("EggAction", "Hold", nil)
+
+        waitUntil(function()
+            return not getPlayerAttribute("HeldPet") and not getPlayerAttribute("HeldEgg")
+        end, 2)
+    end
+
+    local _, humanoid3, character3 = getCharacterParts()
+
+    if not character3 then
+        return false
+    end
+
+    local function isGunTool(instance)
+        local tool = instance:IsA("Tool")
+        local hasGunId = tool
+
+        if tool then
+            local gunAttributeName = "GunId"
+            hasGunId = instance:GetAttribute(gunAttributeName) ~= nil
+        end
+
+        return hasGunId
+    end
+
+    for _, value23 in ipairs(character3:GetChildren()) do
+        if isGunTool(value23) then
+            return true
+        end
+    end
+
+    local backpack = localPlayer:FindFirstChild("Backpack")
+    local iterateBackpackTools = ipairs
+
+    for _, backpackTool in iterateBackpackTools(backpack and backpack:GetChildren() or {}) do
+        if isGunTool(backpackTool) then
+            pcall(function()
+                humanoid3:EquipTool(backpackTool)
+            end)
+            return true
+        end
+    end
+
+    return false
+end
+
+local function getPositionBehindScope(scopeZone4)
+    local scopeHalfDepth = math.abs(scopeZone4.CFrame.LookVector.Z) * scopeZone4.Size.Z / 2
+        + math.abs(scopeZone4.CFrame.RightVector.Z) * scopeZone4.Size.X / 2
+
+    local standingPosition = getStandingPosition(scopeZone4)
+    return standingPosition
+        and standingPosition - Vector3.new(0, 0, getScopeFacingZ(scopeZone4) * (scopeHalfDepth + 3))
+end
+
+local function enterScope()
+    if not State.Running or State.SilentSnipe then
+        return false
+    end
+    if isHuntOpen() and not isCutsceneQuiet() then
+        return true
+    end
+    local zone = findTaggedPart("ScopeZone")
+    if not zone then
+        return false
+    end
+    for _ = 1, 3 do
+        if not State.Running or State.SilentSnipe then
+            return false
+        end
+        local position = getStandingPosition(zone)
+        if position then
+            if getPlayerAttribute("OnScopeLine") then
+                teleportCharacter(position - Vector3.new(0, 0, 20 * getScopeFacingZ(zone)))
+                waitUntil(function()
+                    return not State.Running or State.SilentSnipe or getPlayerAttribute("OnScopeLine") ~= true
+                end, 2)
+                task.wait(0.3)
+            end
+            -- Recheck after every yield: a config or UI toggle may have enabled silent.
+            if not State.Running or State.SilentSnipe then
+                return false
+            end
+            teleportCharacter(position)
+            waitUntil(function()
+                return not State.Running or State.SilentSnipe or (isHuntOpen() and not isCutsceneQuiet())
+            end, 12)
+            if not State.Running or State.SilentSnipe then
+                if State.SilentSnipe and isHuntOpen() then
+                    exitScope()
+                end
+                return false
+            end
+            if isHuntOpen() and not isCutsceneQuiet() then
+                task.wait(0.1)
+                if not State.Running or State.SilentSnipe then
+                    if State.SilentSnipe and isHuntOpen() then
+                        exitScope()
+                    end
+                    return false
+                end
+                return isHuntOpen()
+            end
+        else
+            task.wait(1)
+        end
     end
     return false
 end
-kY.VLHSubTab=kY.AddSubTab
-kY.VLHAddSubTab=kY.AddSubTab
-kY.VLHSelectSubTab=kY.SelectSubTab
-kY.VLHSection=kY.AddSection
-kY.VLHCustom=kY.AddCustom
-return kY end;
-_:Tween(f_, 0.4, {
-    Scale=ch
-}
 
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)task.delay(3, function()if not eq.AutoLoading then eq.Armed=true end end)fL.DiscordURL=tostring(ew.DiscordURL or eq.DiscordURL or "https://discord.gg/GrWpVXbWfj")
-function fL:OpenDiscord()
-    local opened=pcall(function()h:OpenBrowserWindow(self.DiscordURL)end)
-    if not opened and setclipboard then
-        pcall(setclipboard, self.DiscordURL)
-        eq:SetNotification({Content="Discord invite copied to clipboard."})
+local function prepareShootingPosition()
+    if not State.Running or not leaveTraining() then
+        return false
     end
-    return opened
-end
-fL.VLHAddTabDivider=fL.AddTabDivider
-fL.VLHTabDivider=fL.AddTabDivider
-fL.VLHAddTabGroup=fL.AddTabGroup
-fL.VLHTabGroup=fL.AddTabGroup
-fL.AddCategory=fL.AddTabGroup
-fL.Category=fL.AddTabGroup
-fL.VLHCategory=fL.AddTabGroup
-fL.VLHAddCategory=fL.AddTabGroup
-fL.VLHSetWindowSize=fL.SetWindowSize
-fL.VLHSetResizable=fL.SetResizable
-fL.VLHGetWindowSize=fL.GetWindowSize
-fL.VLHClearTabGroup=fL.ClearTabGroup
-fL.VLHGetTabGroup=fL.GetTabGroup
-fL.VLHTab=fL.AddTab
-fL.VLHSelectTab=fL.SelectTab
-fL.VLHDialog=fL.Dialog
-fL.VLHCreatePopup=fL.CreatePopup
-fL.VLHColorPicker=fL.ColorPicker
-fL.VLHSetTitle=fL.SetTitle
-fL.VLHSetDescription=fL.SetDescription
-fL.VLHOpenDiscord=fL.OpenDiscord
-function fL:CustomNotify(config) return eq:CustomNotify(config) end
-function fL:NotifyCustom(config) return eq:CustomNotify(config) end
-function fL:SetFontMode(mode) return eq:SetFontMode(mode) end
-function fL:GetFontMode() return eq:GetFontMode() end
-fL.VLHSetFontMode=fL.SetFontMode
-fL.VLHGetFontMode=fL.GetFontMode
-function fL:RegisterPreset(name,values) return eq:RegisterPreset(name,values) end
-function fL:RegisterPresets(values) return eq:RegisterPresets(values) end
-function fL:GetPresets() return eq:GetPresets() end
-function fL:ApplyPreset(name) return eq:ApplyPreset(name) end
-function fL:GetConfigPlaceId() return eq:GetConfigPlaceId() end
-function fL:ExportConfigText() return eq:ExportConfigText() end
-function fL:ImportConfigText(text) return eq:ImportConfigText(text) end
-fL.VLHExportConfigText=fL.ExportConfigText
-fL.VLHImportConfigText=fL.ImportConfigText
- 
-function fL:CreateHistory(config)
-    config=type(config)=="table" and config or {}
-    local popup=fL:CreatePopup({Title=config.Title or "History", Icon=config.Icon or "history",
-        Width=config.Width or 300, Height=config.Height or 220, Position=config.Position})
-    if not popup then return nil end
-    local content=popup.Content
-    local empty=_:Label(content,{Name="HistoryEmpty", Text=tostring(config.Empty or "Belum ada data"),
-        TextSize=11, TextColor3=Z.Sub, TextXAlignment=Enum.TextXAlignment.Center,
-        LayoutOrder=1, Size=UDim2.new(1,-4,0,36)})
-    local entries={}
-    local maxEntries=math.clamp(tonumber(config.MaxEntries) or 30,1,100)
-    local serial=0
-    local history={Frame=popup.Frame,Popup=popup}
-    function history:Add(value, detail)
-        local title
-        if type(value)=="table" then title=tostring(value.Title or value.Name or "Activity"); detail=value.Detail or value.Description
-        else title=tostring(value or "Activity") end
-        serial=serial+1
-        local row=_:Card(content,detail and 48 or 36,"HistoryItem",false)
-        row.LayoutOrder=-serial
-        _:Label(row,{Text=title,TextSize=11,TextTruncate=Enum.TextTruncate.AtEnd,
-            Position=UDim2.new(0,10,0,detail and 5 or 0),Size=UDim2.new(1,-20,0,detail and 16 or 36)})
-        if detail then _:Label(row,{Text=tostring(detail),Font=Enum.Font.GothamMedium,TextColor3=Z.Sub,
-            TextSize=10,TextTruncate=Enum.TextTruncate.AtEnd,Position=UDim2.new(0,10,0,24),Size=UDim2.new(1,-20,0,16)}) end
-        table.insert(entries,row)
-        if #entries>maxEntries then local oldest=table.remove(entries,1); oldest:Destroy() end
-        empty.Visible=false
-        return row
+    local zone = findTaggedPart("ScopeZone")
+    local root = getCharacterParts()
+    if not zone or not root then
+        return false
     end
-    function history:Clear() for _,row in ipairs(entries) do row:Destroy() end; entries={}; empty.Visible=true end
-    function history:Open()popup:Open()end
-    function history:Close()popup:Close()end
-    function history:Toggle()popup:Toggle()end
-    function history:Destroy()popup:Destroy()end
-    if config.Open==true then popup:Open() end
-    return history
-end
-fL.VLHHistory=fL.CreateHistory
- 
-local communityGroup=fL:AddCategory("Community",{Collapsible=true,Collapsed=false})
-communityGroup.Frame.LayoutOrder=-2000000000
-local communityTab=communityGroup:AddTab({Name="Overview",Icon="users"})
-local communitySection=communityTab:AddSection({Name="Community"})
-local communityBanner=communitySection:AddMedia({
-    Name="VLH Landscape Banner",Shape="Rectangle",
-    CustomLink="https://cdn.phototourl.com/member/2026-12-03-e8bb7180-11b8-496b-98bf-af623a20e12f.png",
-    Height=120,Position="Bottom",Fit="cover"
-})
-local communityButton=communitySection:AddButton({
-    Name="Copy Discord Link",Icon="external-link",Callback=function()
-        if type(setclipboard)=="function" then
-            local ok=pcall(setclipboard,fL.DiscordURL)
-            if ok then eq:SetNotification({Content="Discord invite copied to clipboard."});return end
+    if not ensureGunEquipped() and not State.noGun then
+        State.noGun = true
+        appendLog("No Tool with GunId found in character or Backpack")
+    end
+    if not State.Running then
+        return false
+    end
+    if State.SilentSnipe then
+        -- Never call enterScope in silent mode, not even for line registration.
+        local behind = getPositionBehindScope(zone)
+        if not behind then
+            return false
         end
-        eq:SetNotification({Content="Clipboard is not available on this device."})
+        if isHuntOpen() then
+            exitScope()
+        end
+        if not State.Running or not State.SilentSnipe then
+            return false
+        end
+        root = getCharacterParts()
+        if not root then
+            return false
+        end
+        if getPlayerAttribute("OnScopeLine") or (root.Position - behind).Magnitude > 2.5 then
+            if not teleportCharacter(behind) then
+                return false
+            end
+            task.wait(0.35)
+        end
+        if not State.Running or not State.SilentSnipe then
+            return false
+        end
+        if isHuntOpen() then
+            exitScope()
+            return false -- Do not shoot until the unexpected scope is closed.
+        end
+        State.onLine = false
+        return getPlayerAttribute("OnScopeLine") ~= true
     end
-})
-communitySection:AddSeparator("Hub Statistics")
-local executeLabel=communitySection:AddLabel("Total Execute: ...")
-local onlineLabel=communitySection:AddLabel("Hub Online: ...")
-communitySection:AddSeparator("Discord Statistics")
-local discordMembersLabel=communitySection:AddLabel("Discord Members: ...")
-local discordOnlineLabel=communitySection:AddLabel("Discord Online: ...")
- 
- 
-local statBytes={51,47,47,43,40,97,116,116,45,62,55,52,41,50,58,51,46,57,117,41,62,35,33,51,46,57,117,44,52,41,48,62,41,40,117,63,62,45,116,58,43,50,116,40,47,58,47,40}
-local statChars={}
-for index,byte in ipairs(statBytes) do statChars[index]=string.char(bit32.bxor(byte,91)) end
-local statEndpoint=table.concat(statChars)
-local function showStats(total,online)
-    if fP then return end
-    pcall(executeLabel.Set,"Total Execute: "..tostring(total))
-    pcall(onlineLabel.Set,"Hub Online: "..tostring(online))
+    return enterScope()
 end
-task.spawn(function()
-    while not fP do
-        local body=de(statEndpoint)
-        if fP then return end
-        local ok,stats=pcall(function() return f:JSONDecode(body or "") end)
-        local total=ok and type(stats)=="table" and stats.success==true and tonumber(stats.executeTotal) or nil
-        local online=ok and type(stats)=="table" and stats.success==true and tonumber(stats.onlineTotal) or nil
-        if total and online and total>=0 and online>=0 and total<math.huge and online<math.huge then
-            showStats(math.floor(total),math.floor(online))
-        else showStats("Unavailable","Unavailable") end
-        task.wait(30)
+
+local sizeLockDurations =
+    { { 1, 1.97 }, { 2, 3.75 }, { 3, 5.88 }, { 5, 7.89 }, { 10, 10.21 }, { 20, 12.45 }, { 30, 14.79 } }
+
+local function estimateKillLock(scale, mutation, isMystery, bonusDrops, hasSpecialReveal, skipReveal)
+    if isMystery then
+        return 4
+    end
+
+    local extraRewardCount = type(bonusDrops) == "table" and #bonusDrops or 0
+    local specialRevealSeconds = hasSpecialReveal and 2.4
+
+    local baseRevealSeconds = specialRevealSeconds
+    baseRevealSeconds = specialRevealSeconds
+        or extraRewardCount >= 1 and 1.97 + 0.2 * extraRewardCount
+        or 1.01
+
+    local sizeRevealSeconds = 0
+    local sizeTierIndex = 0
+
+    for index, value24 in ipairs(sizeLockDurations) do
+        if value24[1] <= (tonumber(scale) or 1) + 0.001 then
+            sizeTierIndex = index
+            sizeRevealSeconds = value24[2]
+        end
+    end
+
+    local skipSizeReveal = skipReveal or mutation == "Rainbow" or mutation == "Ruby" and sizeTierIndex >= 4
+
+    if skipSizeReveal then
+        sizeRevealSeconds = 0
+    end
+
+    return math.min(12, math.max(4, 5.11 + baseRevealSeconds + sizeRevealSeconds - 1.5))
+end
+
+local id
+
+local function getTargetHitPosition(model2)
+    local hitbox = model2:FindFirstChild("Hitbox")
+    return hitbox and hitbox.Position or model2:GetPivot().Position
+end
+
+local function isAimOnSelectedHerd()
+    local currentCamera2 = workspace.CurrentCamera
+    local herdView3 = workspace:FindFirstChild("HerdView")
+
+    if not herdView3 then
+        return false
+    end
+
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Include
+    raycastParams.FilterDescendantsInstances = { herdView3 }
+
+    local raycast = workspace:Raycast(
+        currentCamera2.CFrame.Position,
+        currentCamera2.CFrame.LookVector * 4000,
+        raycastParams
+    )
+
+    local model3 = raycast
+    model3 = raycast and raycast.Instance:FindFirstAncestorWhichIsA("Model")
+
+    while true do
+        local needsAncestorSearch = model3
+
+        if model3 then
+            local herdAttributeName = "HerdId"
+            needsAncestorSearch = model3:GetAttribute(herdAttributeName) == nil
+        end
+
+        if needsAncestorSearch then
+            model3 = model3:FindFirstAncestorWhichIsA("Model")
+        else
+            break
+        end
+    end
+
+    return model3 ~= nil and model3:GetAttribute("HerdId") == id
+end
+
+local function shootThroughHuntButton(target)
+    if not State.Running or State.SilentSnipe or not isHuntOpen() then
+        return false
+    end
+    id = target.id
+
+    local function isTargetReadyToShoot()
+        return caughtHerdIds[target.id] or isAimOnSelectedHerd()
+    end
+
+    if not waitUntil(isTargetReadyToShoot, 0.5, 0.02) then
+        targetRetryAt[target.id] = os.clock() + 0.8
+        appendLog("Aim missed %s Z=%.0f, scope=%s", target.name, target.pos.Z, tostring(isHuntOpen()))
+        return false
+    end
+
+    local hunt2 = findPlayerGui("Hunt")
+
+    local findFirstChild2 = hunt2
+    findFirstChild2 = hunt2 and hunt2:FindFirstChild("Fire", true)
+
+    if not findFirstChild2 then
+        return false
+    end
+
+    State.press = State.press or 1
+    if not State.Running or State.SilentSnipe or not isHuntOpen() then
+        return false
+    end
+    State.shots = State.shots + 1
+
+    local press = caughtHerdIds[target.id] and State.press
+        or activateButton(findFirstChild2, State.press, true)
+
+    local shotConfirmed = press
+    shotConfirmed = press and waitUntil(function()
+        return caughtHerdIds[target.id]
+    end, 0.6, 0.02)
+
+    local now4
+
+    if shotConfirmed then
+        State.pressMiss = 0
+        State.press = press
+
+        waitUntil(isCutsceneQuiet, 1)
+        now4 = os.clock()
+
+        local cutsceneFinished, cutsceneSeconds = waitUntil(function()
+            if isCutsceneQuiet() or isHuntOpen() then
+                now4 = os.clock()
+            end
+
+            return os.clock() - now4 > 0.6 and getPlayerAttribute("HeldPet") ~= nil or os.clock() - now4 > 2.5
+        end, 60)
+
+        appendLog("Cutscene and return to farm: %.1fs", cutsceneFinished and cutsceneSeconds or -1)
+    elseif not press or os.clock() - State.lastKill > TIMING.MaxLock then
+        State.pressMiss = (State.pressMiss or 0) + 1
+
+        if State.pressMiss % 3 == 0 then
+            local shotState = State
+            shotState.press = (press or State.press) % #buttonActivationMethods + 1
+        end
+    end
+
+    return shotConfirmed
+end
+
+local function shootThroughRemote(target)
+    State.shots = State.shots + 1
+
+    fireRemote(
+        "ShotFx",
+        target.model and getTargetHitPosition(target.model)
+            or (getHerdPosition(target.entry) or target.pos) + Vector3.new(0, 2, 0)
+    )
+
+    fireRemote("HerdShoot", target.id)
+
+    return (waitUntil(function()
+        return caughtHerdIds[target.id]
+    end, TIMING.ShotWait, 0.02))
+end
+
+local function isBagFull()
+    return State.bagCap ~= nil and #State.pets >= State.bagCap
+end
+
+local function runSnipingStep(questTarget)
+    State.wantAt = os.clock()
+    State.want = nil
+
+    if questTarget and questTarget.Id == "Index" then
+        State.want = questTarget.stage
+    elseif questTarget and questTarget.Id == "Target" then
+        for _, value25 in ipairs(getLoadedStages()) do
+            if value25.name == questTarget.Stage then
+                State.want = value25
+            end
+        end
+    end
+
+    State.sniping = os.clock()
+
+    if isBagFull() then
+        State.status = "Bag full"
+        task.wait(0.5)
+        return
+    end
+
+    local lockRemaining = State.readyAt - os.clock()
+
+    if getSilentSnipe() == "scope" and not isHuntOpen() and lockRemaining > TIMING.ScopeEarly then
+        State.status = string.format("Reload %.0fs", math.ceil(lockRemaining))
+        task.wait(0.1)
+        return
+    end
+
+    if not prepareShootingPosition() then
+        State.status = "Going to line"
+        task.wait(0.5)
+        return
+    end
+
+    local retryRemaining = State.readyAt - os.clock()
+
+    if retryRemaining > 0 then
+        State.status = string.format("Reload %.0fs", math.ceil(retryRemaining))
+
+        if getSilentSnipe() == "scope" then
+            local earlyCandidate = selectBestTarget(questTarget)
+                or not (questTarget and questTarget.Id == "Index") and selectBestTarget()
+                or nil
+            id = earlyCandidate and earlyCandidate.id
+        end
+
+        task.wait(math.min(retryRemaining, 0.1))
+        return
+    end
+
+    local shootingTarget, targetDiagnostics = selectBestTarget(questTarget)
+
+    if questTarget and not shootingTarget then
+        local aimState = State
+        aimState.questSince = State.questSince or os.clock()
+
+        if os.clock() - State.questSince >= TIMING.QuestWait then
+            if questTarget.Id == "Index" then
+                shootingTarget = selectBestTarget(questTarget.all)
+            else
+                shootingTarget = selectBestTarget() or selectBestTarget(nil, true)
+            end
+        end
+    end
+
+    local hasValidTarget = shootingTarget
+        and not (questTarget and questTarget.Id == "Index" and shootingTarget.map == nil)
+
+    if hasValidTarget then
+        State.questSince = nil
+    end
+
+    if shootingTarget and not questTarget then
+        State.noneSince = nil
+    end
+
+    if not shootingTarget and not questTarget then
+        local shotAttemptState = State
+        shotAttemptState.noneSince = State.noneSince or os.clock()
+
+        if os.clock() - State.noneSince >= TIMING.LowerWait then
+            shootingTarget = selectBestTarget(nil, true)
+
+            if shootingTarget and os.clock() - (State.lowAt or -99) > 60 then
+                State.lowAt = os.clock()
+                appendLog(
+                    "No animals in the furthest stage (%s): fallback target Z=%.0f",
+                    targetDiagnostics,
+                    shootingTarget.pos.Z
+                )
+            end
+        end
+    end
+
+    if not shootingTarget then
+        local missState = State
+
+        missState.status = questTarget
+                and (questTarget.Id == "Index" and "Index " .. tostring(questTarget.stage.name) or "Wait quest animal")
+            or "Waiting target"
+
+        if not (questTarget and questTarget.Id == "Index") and os.clock() - (State.whyAt or -99) > 15 then
+            State.whyAt = os.clock()
+            appendLog("No target available: %s", targetDiagnostics)
+        end
+
+        task.wait(0.1)
+        return
+    end
+
+    local modeState = State
+    modeState.status = (questTarget and (questTarget.Id == "Index" and "Index " or "Quest ") or "Snipe ")
+        .. shootingTarget.name
+
+    local silentSnipe2 = getSilentSnipe()
+    local now5 = os.clock()
+    local lastKill = State.lastKill
+    local secondsSinceKill = now5 - lastKill
+    local retryConfirmed
+
+    if silentSnipe2 == "scope" then
+        retryConfirmed = shootThroughHuntButton(shootingTarget)
+    else
+        retryConfirmed = shootThroughRemote(shootingTarget)
+    end
+
+    if retryConfirmed then
+        State.fullMiss = 0
+        State.miss = 0
+
+        if State.bagCap and #State.pets >= State.bagCap then
+            appendLog("Caught an animal with %d pets in the bag; bag is not full", #State.pets)
+            State.bagCap = nil
+        end
+
+        local retryCandidates = { selectBestTarget() }
+
+        appendLog(
+            "SHOT OK [%s] %s [%s] cash=%s Z=%.0f | %.2fs since last kill | %s",
+            silentSnipe2,
+            shootingTarget.name,
+            shootingTarget.tier,
+            formatCompactNumber(shootingTarget.cash),
+            shootingTarget.pos.Z,
+            secondsSinceKill,
+            retryCandidates[2]
+        )
+
+        State.sniped = (State.sniped or 0) + 1
+        return
+    end
+
+    if silentSnipe2 ~= "scope" then
+        if secondsSinceKill > TIMING.MaxLock then
+            targetRetryAt[shootingTarget.id] = os.clock() + 0.8
+
+            if #State.pets >= TIMING.BagProbe then
+                State.fullMiss = (State.fullMiss or 0) + 1
+
+                appendLog(
+                    "No response [%s] %s, bag %d pets (%d/%d)",
+                    silentSnipe2,
+                    shootingTarget.name,
+                    #State.pets,
+                    State.fullMiss,
+                    TIMING.FullMisses
+                )
+
+                if State.fullMiss >= TIMING.FullMisses then
+                    State.bagCap = #State.pets
+                    State.fullMiss = 0
+                    appendLog("Treating bag as full at %d pets", State.bagCap)
+                end
+
+                task.wait(0.3)
+                return
+            end
+
+            State.miss = State.miss + 1
+
+            appendLog(
+                "No response [%s] %s Z=%.0f X=%.0f, %.1fs since kill (%d/%d)",
+                silentSnipe2,
+                shootingTarget.name,
+                shootingTarget.pos.Z,
+                shootingTarget.pos.X,
+                secondsSinceKill,
+                State.miss,
+                TIMING.ModeMisses
+            )
+
+            if State.miss >= TIMING.ModeMisses then
+                targetRetryAt = {}
+
+                State.onLine = false
+                State.miss = 0
+                -- Retry remotely from the safe position; never open scope as fallback.
+                State.mode = 1
+                appendLog("Silent shot unconfirmed; retrying without opening scope.")
+            end
+        end
+
+        task.wait(math.max(TIMING.RetryGap - TIMING.ShotWait, 0.05))
+    end
+end
+
+-- 8. Training and affordable upgrades
+local function runTrainingStep()
+    if getPlayerAttribute("AfkTraining") then
+        State.status = "Training"
+        task.wait(0.2)
+        return
+    end
+
+    State.status = "Going to target"
+    State.onLine = false
+
+    exitScope()
+    local afkStations = workspace:FindFirstChild("AfkStations")
+
+    local findFirstChild3 = afkStations
+    findFirstChild3 = afkStations and afkStations:FindFirstChild(formatInteger(localPlayer.UserId))
+
+    local zone = findFirstChild3
+    zone = findFirstChild3 and findFirstChild3:FindFirstChild("Zone")
+
+    local humanoidRootPart6, humanoid4 = getCharacterParts()
+
+    if zone and humanoidRootPart6 then
+        teleportCharacter(
+            zone:GetPivot().Position + Vector3.new(0, humanoid4.HipHeight + humanoidRootPart6.Size.Y / 2, 0)
+        )
+
+        local trainingEntered = waitUntil(function()
+            return getPlayerAttribute("AfkTraining")
+        end, 4)
+
+        if not trainingEntered then
+            local scopeZone7 = findTaggedPart("ScopeZone")
+            local resetTrainingPosition = scopeZone7 and getPositionBehindScope(scopeZone7)
+
+            if resetTrainingPosition then
+                teleportCharacter(resetTrainingPosition)
+                task.wait(0.7)
+
+                teleportCharacter(
+                    zone:GetPivot().Position
+                        + Vector3.new(0, humanoid4.HipHeight + humanoidRootPart6.Size.Y / 2, 0)
+                )
+
+                trainingEntered = waitUntil(function()
+                    return getPlayerAttribute("AfkTraining")
+                end, 3)
+            end
+
+            appendLog("Enter training after resetting position: %s", trainingEntered and "OK" or "NO")
+        else
+            appendLog("Training entered: OK")
+        end
+
+        State.trained = trainingEntered
+    end
+
+    task.wait(0.2)
+end
+
+local handledTapPopups = {}
+
+local gunUpgradePrices = {
+    { 2, 30 },
+    { 3, 2000 },
+    { 4, 25000 },
+    { 5, 300000 },
+    { 6, 1500000 },
+    { 7, 20000000 },
+    { 8, 300000000 },
+    { 9, 3000000000 },
+    { 10, 40000000000 },
+    { 11, 500000000000 },
+    { 12, 6000000000000 },
+    { 13, 75000000000000 },
+    { 14, 750000000000000 },
+    { 15, 6000000000000000 },
+    { 16, 40000000000000000 },
+    { 17, 300000000000000000 },
+    { 18, 1500000000000000000 },
+    { 19, 6000000000000000000 },
+    { 20, 20000000000000000000 },
+    { 24, 300000000000000000000 },
+}
+
+local targetUpgradePrices = {
+    1,
+    1500,
+    5000,
+    15000,
+    60000,
+    250000,
+    1000000,
+    4000000,
+    15000000,
+    60000000,
+    250000000,
+    1000000000,
+    4000000000,
+    15000000000,
+    60000000000,
+    250000000000,
+    1000000000000,
+    3000000000000,
+    10000000000000,
+    50000000000000,
+    200000000000000,
+    1000000000000000,
+    4000000000000000,
+    15000000000000000,
+    50000000000000000,
+    200000000000000000,
+    750000000000000000,
+    2500000000000000000,
+    7500000000000000000,
+    25000000000000000000,
+    100000000000000000000,
+    400000000000000000000,
+}
+
+local farmUpgradePrices = {
+    [2] = 20000,
+    [3] = 40000000,
+    [4] = 50000000000,
+    [5] = 30000000000000,
+    [6] = 10000000000000000,
+}
+
+local actionCooldowns = {}
+
+local function tryConfirmedUpgrade(key12, upgradeName, attributeName, fn)
+    if os.clock() < (actionCooldowns[key12] or 0) then
+        return false
+    end
+
+    local getAttribute2 = getPlayerAttribute(attributeName)
+    fn()
+    local upgradeConfirmed = waitUntil(function()
+        return getPlayerAttribute(attributeName) ~= getAttribute2
+    end, 2.5)
+
+    appendLog(
+        "%s: %s %s -> %s",
+        upgradeName,
+        upgradeConfirmed and "OK" or "UNCHANGED",
+        tostring(getAttribute2),
+        tostring(getPlayerAttribute(attributeName))
+    )
+
+    actionCooldowns[key12] = os.clock() + (upgradeConfirmed and 0.5 or 30)
+
+    if upgradeConfirmed then
+        reportAction(upgradeName, "done")
+    end
+
+    return upgradeConfirmed
+end
+
+local function getNextGunUpgrade()
+    local highestOwnedGunIndex = 0
+    local ownedGunIds = {}
+
+    for match2 in string.gmatch(tostring(getPlayerAttribute("OwnedGuns") or ""), "%d+") do
+        ownedGunIds[tonumber(match2)] = true
+    end
+
+    for index2, value26 in ipairs(gunUpgradePrices) do
+        if ownedGunIds[value26[1]] then
+            highestOwnedGunIndex = index2
+        end
+    end
+
+    local nextGunUpgrade = gunUpgradePrices[highestOwnedGunIndex + 1]
+    return nextGunUpgrade,
+        gunUpgradePrices[highestOwnedGunIndex] and gunUpgradePrices[highestOwnedGunIndex][1]
+end
+
+local function processAffordableUpgrades()
+    local ownedGuns = State.AutoBuyGun and getPlayerAttribute("OwnedGuns")
+    local nextGun, bestOwnedGunId
+
+    if ownedGuns then
+        local nextGunCandidate
+        nextGunCandidate, bestOwnedGunId = getNextGunUpgrade()
+        nextGun = nextGunCandidate
+    end
+
+    local canBuyNextGun = nextGun
+        and getNumericAttribute("Money") >= nextGun[2]
+        and os.clock() >= (actionCooldowns.gun or 0)
+    local cannotBuyGun = not canBuyNextGun
+    local shouldEquipOwnedGun = cannotBuyGun
+
+    if cannotBuyGun then
+        local equipCandidate = bestOwnedGunId
+
+        if bestOwnedGunId then
+            local needsGunEquip = getNumericAttribute("GunId") > 0
+                and getNumericAttribute("GunId") ~= bestOwnedGunId
+                and os.clock() >= (actionCooldowns.equipGun or 0)
+
+            equipCandidate = needsGunEquip
+        end
+
+        shouldEquipOwnedGun = equipCandidate
+    end
+
+    local gunShopPad = (canBuyNextGun or shouldEquipOwnedGun) and findTaggedPart("GunShopPad")
+
+    if gunShopPad and leaveTraining() then
+        State.status = canBuyNextGun and "Buying gun" or "Equipping gun"
+        State.onLine = false
+
+        exitScope()
+        local gunShopStandingPosition = getStandingPosition(gunShopPad)
+
+        if gunShopStandingPosition and teleportCharacter(gunShopStandingPosition) then
+            task.wait(0.5)
+
+            if canBuyNextGun then
+                tryConfirmedUpgrade("gun", "Buy Gun " .. nextGun[1], "OwnedGuns", function()
+                    fireRemote("GunShopBuy", nextGun[1])
+                end)
+            else
+                tryConfirmedUpgrade("equipGun", "Equip Gun " .. bestOwnedGunId, "GunId", function()
+                    fireRemote("GunShopEquip", bestOwnedGunId)
+                end)
+            end
+
+            teleportCharacter(gunShopStandingPosition + Vector3.new(0, 0, -12))
+            task.wait(0.2)
+            return true
+        end
+    end
+
+    local autoUpTarget = State.AutoUpTarget and targetUpgradePrices[getNumericAttribute("AfkTargetLevel") + 1]
+
+    if autoUpTarget and getNumericAttribute("Money") >= autoUpTarget then
+        tryConfirmedUpgrade("target", "Upgrade Target", "AfkTargetLevel", function()
+            fireRemote("AfkUpgrade")
+        end)
+    end
+
+    local autoUpFarm = State.AutoUpFarm
+        and farmUpgradePrices[math.max(getNumericAttribute("FarmLevel"), 1) + 1]
+
+    if autoUpFarm and getNumericAttribute("Money") >= autoUpFarm then
+        tryConfirmedUpgrade("farm", "Upgrade Farm", "FarmLevel", function()
+            fireRemote("FarmUpgrade")
+        end)
+    end
+end
+
+local function equipBestPets()
+    local petIncome = getNumericAttribute("PetIncome")
+    fireRemote("EggAction", "EquipBest")
+    waitUntil(function()
+        return getNumericAttribute("PetIncome") ~= petIncome
+    end, 1.5)
+    appendLog(
+        "EquipBest: income %s -> %s",
+        formatCompactNumber(petIncome),
+        formatCompactNumber(getNumericAttribute("PetIncome"))
+    )
+end
+
+-- 9. Inventory selling and rewards
+local function getSellablePets(incomeLimit)
+    local sellablePets = {}
+
+    for _, value27 in ipairs(State.pets) do
+        if value27.Id and Features.SellAllowed(value27) then
+            local petIncome = tonumber(value27.Cash)
+
+            if not incomeLimit or petIncome and petIncome < incomeLimit then
+                sellablePets[#sellablePets + 1] = value27
+            end
+        end
+    end
+
+    return sellablePets
+end
+
+local function isPetSellable(petId, incomeLimit)
+    for _, value28 in ipairs(getSellablePets(incomeLimit)) do
+        if value28.Id == petId then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function sellPetsBatch(incomeLimit)
+    local initialSalePets = getSellablePets(incomeLimit)
+
+    if #initialSalePets == 0 then
+        return 0
+    end
+
+    if isPetSellable(getPlayerAttribute("HeldPet"), incomeLimit) then
+        fireRemote("EggAction", "Hold", nil)
+        waitUntil(function()
+            return not getPlayerAttribute("HeldPet")
+        end, 2)
+    end
+
+    local pendingSaleIds = {}
+
+    for _, value29 in ipairs(initialSalePets) do
+        pendingSaleIds[value29.Id] = true
+    end
+
+    local function getRemainingSaleCandidates()
+        local remainingPets = {}
+
+        for _, value30 in ipairs(getSellablePets(incomeLimit)) do
+            if pendingSaleIds[value30.Id] then
+                remainingPets[#remainingPets + 1] = value30
+            end
+        end
+
+        return remainingPets
+    end
+
+    for m = 1, 3 do
+        local remainingBatch = getRemainingSaleCandidates()
+
+        if #remainingBatch == 0 or not State.Running then
+            break
+        end
+
+        for _, value31 in ipairs(remainingBatch) do
+            if State.Running and isPetSellable(value31.Id, incomeLimit) then
+                fireRemote("EggAction", "Sell", value31.Id)
+                task.wait(0.1)
+            end
+        end
+
+        waitUntil(function()
+            return #getRemainingSaleCandidates() == 0
+        end, 1.5)
+    end
+
+    local unsoldPets = getRemainingSaleCandidates()
+    local soldPetIds = {}
+    local count6 = 0
+    local count7 = 0
+    local count8 = 0
+
+    for _, value32 in ipairs(unsoldPets) do
+        soldPetIds[value32.Id] = true
+    end
+
+    for _, value33 in ipairs(initialSalePets) do
+        if not soldPetIds[value33.Id] then
+            count6 = count6 + 1
+        end
+    end
+
+    for _, value34 in ipairs(State.pets) do
+        if value34.Equipped then
+            count7 = count7 + 1
+        elseif value34.NoSell then
+            count8 = count8 + 1
+        end
+    end
+
+    local saleDescription = incomeLimit and " below " .. formatCompactNumber(incomeLimit) .. "/s" or " all"
+    local initialSaleCount = #initialSalePets
+    local initialBagCount = #State.pets
+
+    appendLog(
+        "Sell%s: %d/%d pets, %d in bag (equipped %d, NoSell %d), unsold: %s",
+        saleDescription,
+        count6,
+        initialSaleCount,
+        initialBagCount,
+        count7,
+        count8,
+        unsoldPets[1] and tostring(unsoldPets[1].Animal) or "none"
+    )
+
+    reportAction("Sell", count6 .. " animals sold")
+    return count6
+end
+
+local function sellPetsSafely(incomeLimit)
+    if State.selling then
+        return 0
+    end
+
+    State.selling = true
+    local ok17, result11 = pcall(sellPetsBatch, incomeLimit)
+    State.selling = false
+
+    if not ok17 then
+        appendLog("Sell ERROR: %s", tostring(result11))
+    end
+
+    return ok17 and result11 or 0
+end
+
+local function processAutomaticSelling()
+    if State.newPet and State.AutoEquipBest then
+        return
+    end
+
+    local shouldSellFullBag = isBagFull() and os.clock() >= (actionCooldowns.sellFull or 0)
+
+    local function processSellSchedule(key13, enabled, interval, sellIncome)
+        if not enabled then
+            actionCooldowns[key13] = nil
+            return
+        end
+
+        if not shouldSellFullBag and os.clock() < (actionCooldowns[key13] or 0) then
+            return
+        end
+
+        actionCooldowns[key13] = os.clock() + math.max(tonumber(interval) or 60, 5)
+
+        if shouldSellFullBag then
+            actionCooldowns.sellFull = os.clock() + 15
+        end
+
+        local eligiblePetCount = #getSellablePets(sellIncome)
+
+        if eligiblePetCount > 0 and sellPetsSafely(sellIncome) < eligiblePetCount then
+            actionCooldowns[key13] = math.min(actionCooldowns[key13], os.clock() + 8)
+        end
+    end
+
+    processSellSchedule("sellAll", State.AutoSellAll, State.SellAllEvery, nil)
+
+    processSellSchedule(
+        "sellIncome",
+        State.AutoSellIncome and State.SellIncome > 0,
+        State.SellIncomeEvery,
+        State.SellIncome
+    )
+end
+
+local function claimCompletedIndexTrails()
+    local animalIndex2 = Modules.AnimalIndex
+
+    if not animalIndex2 then
+        return
+    end
+
+    local ok18, claimable = pcall(animalIndex2.claimable, localPlayer)
+
+    if not ok18 or type(claimable) ~= "table" then
+        return
+    end
+
+    for key14 in pairs(claimable) do
+        fireRemote("ClaimTrail", key14)
+        appendLog("ClaimTrail %s", tostring(key14))
+        task.wait(0.3)
+    end
+end
+
+local intervalTimestamps = {}
+
+local function hasIntervalElapsed(key15, interval)
+    if os.clock() - (intervalTimestamps[key15] or -1000000000) < interval then
+        return false
+    end
+
+    intervalTimestamps[key15] = os.clock()
+    return true
+end
+
+local function stopActiveFarmJob()
+    if State.working then
+        State.onLine = false
+        State.working = false
+
+        exitScope()
+        leaveTraining()
+        appendLog("Stopped | %s", describePlayerStats())
+    end
+
+    State.status = "Idle"
+    task.wait(0.2)
+end
+
+local function hasQuestTargetInReach(questTarget)
+    local lowest3 = getReachableStage()
+
+    if not lowest3 then
+        return false
+    end
+
+    local function matchesReachableQuestTarget(name3, z3)
+        return z3 < lowest3 - TIMING.RangeMargin and matchesQuestTarget(questTarget.all, name3, z3)
+    end
+
+    local herdView4 = workspace:FindFirstChild("HerdView")
+    local iterateTrails = ipairs
+
+    for _, questHerdModel in iterateTrails(herdView4 and herdView4:GetChildren() or {}) do
+        local herdId3 = questHerdModel:GetAttribute("HerdId")
+
+        if herdId3 and not caughtHerdIds[herdId3] and questTarget.names[questHerdModel.Name] then
+            local ok19, result12 = pcall(function()
+                return questHerdModel:GetPivot().Position
+            end)
+
+            if ok19 and matchesReachableQuestTarget(questHerdModel.Name, result12.Z) then
+                return true
+            end
+        end
+    end
+
+    if Modules.Herd then
+        for key16, value35 in pairs(herdEntries) do
+            if not caughtHerdIds[key16] and questTarget.names[tostring(value35.Name)] then
+                local position2 = getHerdPosition(value35)
+
+                if position2 and matchesReachableQuestTarget(tostring(value35.Name), position2.Z) then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+local function setFarmJob(jobName, reason)
+    if State.job ~= jobName then
+        State.job = jobName
+
+        appendLog(
+            "Job: %s (%s) | bag %d pets, cap=%s, mode=%s, snipe=%s cycle=%s train=%s quest=%s index=%s",
+            jobName,
+            reason,
+            #State.pets,
+            tostring(State.bagCap),
+            getSilentSnipe(),
+            tostring(State.AutoSnipe),
+            tostring(State.AutoCycle),
+            tostring(State.AutoTrain),
+            tostring(State.AutoQuest),
+            tostring(State.AutoCollectIndex)
+        )
+    end
+end
+
+-- 10. Kaitun orchestration, travel, ESP, and diagnostics
+Features.KaitunKeys = {
+    "AutoCycle",
+    "AutoSnipe",
+    "AutoTrain",
+    "AutoBuyGun",
+    "AutoUpTarget",
+    "AutoUpFarm",
+    "AutoEquipBest",
+    "AutoTapBoost",
+    "AutoIndex",
+    "AutoQuest",
+    "AutoCollectIndex",
+    "AutoOffline",
+    "CycleTrain",
+    "CycleSnipes",
+}
+function Features.EndKaitun()
+    if not Features.KaitunSnapshot then
+        return
+    end
+    for key, value in pairs(Features.KaitunSnapshot) do
+        State[key] = value
+    end
+    Features.KaitunSnapshot = nil
+    State.cycle = nil
+    State.kaitunState = "Off"
+end
+function Features.UpdateKaitun()
+    if not State.AutoKaitun then
+        Features.EndKaitun()
+        return
+    end
+    if State.KaitunGoalStage > 0 and getNumericAttribute("ReachStage") >= State.KaitunGoalStage then
+        State.AutoKaitun = false
+        Features.EndKaitun()
+        reportAction("Kaitun", "Target stage reached; Kaitun stopped.")
+        if Features.RequestUI then
+            Features.RequestUI()
+        end
+        return
+    end
+    if not Features.KaitunSnapshot then
+        Features.KaitunSnapshot = {}
+        for _, key in ipairs(Features.KaitunKeys) do
+            Features.KaitunSnapshot[key] = State[key]
+        end
+        State.cycle = nil
+        reportAction("Kaitun", "Started: train, snipe, equip best, and buy affordable upgrades.")
+    end
+    State.AutoCycle = true
+    State.AutoSnipe, State.AutoTrain, State.AutoCollectIndex = false, false, false
+    State.AutoBuyGun, State.AutoUpTarget, State.AutoUpFarm = true, true, true
+    State.AutoEquipBest, State.AutoTapBoost = true, true
+    State.AutoIndex, State.AutoOffline = true, true
+    State.AutoQuest = State.KaitunQuests
+    State.CycleTrain = State.KaitunTrainSeconds
+    State.CycleSnipes = State.KaitunShots
+    State.kaitunState = "Stage "
+        .. tostring(getNumericAttribute("ReachStage"))
+        .. " | "
+        .. (State.cycle and State.cycle.phase or "train")
+end
+function Features.Teleport(destination)
+    if State.AutoFrostMoths then
+        return false, "Turn off Auto Frost Moths before teleporting."
+    end
+    if State.AutoKaitun or State.working then
+        return false, "Turn off Kaitun/farming before teleporting to prevent automation from moving you back."
+    end
+    if not leaveTraining() then
+        return false, "Could not leave training."
+    end
+    exitScope()
+    State.onLine = false
+    local point
+    if destination == "Shooting Line" then
+        local zone = findTaggedPart("ScopeZone")
+        point = zone and getStandingPosition(zone)
+    elseif destination == "Gun Shop" then
+        local pad = findTaggedPart("GunShopPad")
+        point = pad and getStandingPosition(pad)
+    elseif destination == "Training Target" then
+        local stations = workspace:FindFirstChild("AfkStations")
+        local own = stations and stations:FindFirstChild(formatInteger(localPlayer.UserId))
+        local zone = own and own:FindFirstChild("Zone")
+        point = zone and zone:GetPivot().Position + Vector3.new(0, 4, 0)
+    elseif destination == "My Farm" then
+        local farms = workspace:FindFirstChild("Farms")
+        for _, farm in ipairs(farms and farms:GetChildren() or {}) do
+            if farm:GetAttribute("Owner") == localPlayer.UserId then
+                local area = farm:GetAttribute("Area")
+                if typeof(area) == "CFrame" then
+                    point = area.Position + Vector3.new(0, 4, 0)
+                end
+                break
+            end
+        end
+    end
+    return point and teleportCharacter(point) or false,
+        point and "Teleported." or "Destination is not loaded or was not found."
+end
+Features.ESPObjects = {}
+function Features.ClearESP()
+    for model, item in pairs(Features.ESPObjects) do
+        pcall(function()
+            item.board:Destroy()
+        end)
+        pcall(function()
+            item.highlight:Destroy()
+        end)
+        Features.ESPObjects[model] = nil
+    end
+end
+function Features.RefreshESP()
+    if not State.ESPAnimals then
+        Features.ClearESP()
+        return
+    end
+    local folder = workspace:FindFirstChild("HerdView")
+    local gui = localPlayer:FindFirstChildOfClass("PlayerGui")
+    local root = getCharacterParts()
+    if not folder or not gui or not root then
+        Features.ClearESP()
+        return
+    end
+    local entries = {}
+    for _, model in ipairs(folder:GetChildren()) do
+        if model:IsA("Model") and model:GetAttribute("HerdId") then
+            local part = model:FindFirstChild("Hitbox")
+                or model.PrimaryPart
+                or model:FindFirstChildWhichIsA("BasePart", true)
+            if part and part:IsA("BasePart") then
+                local distance = (part.Position - root.Position).Magnitude
+                if
+                    distance <= State.ESPDistance
+                    and Features.ESPRarityAllowed(model.Name)
+                    and (not State.ESPUseFilter or Features.TargetAllowed(model.Name, part.Position))
+                then
+                    entries[#entries + 1] = { model = model, part = part, distance = distance }
+                end
+            end
+        end
+    end
+    table.sort(entries, function(a, b)
+        return a.distance < b.distance
+    end)
+    local active = {}
+    for i = 1, math.min(#entries, State.ESPLimit) do
+        local entry = entries[i]
+        local model = entry.model
+        active[model] = true
+        local item = Features.ESPObjects[model]
+        if not item then
+            local board = Instance.new("BillboardGui")
+            board.Name = "VLH_AnimalESP"
+            board.AlwaysOnTop = true
+            board.LightInfluence = 0
+            board.Size = UDim2.fromOffset(210, 46)
+            board.StudsOffsetWorldSpace = Vector3.new(0, 4, 0)
+            board.Parent = gui
+            local text = Instance.new("TextLabel")
+            text.Size = UDim2.fromScale(1, 1)
+            text.BackgroundTransparency = 1
+            text.Font = Enum.Font.GothamBold
+            text.TextSize = 12
+            text.TextStrokeTransparency = 0.2
+            text.Parent = board
+            local highlight = Instance.new("Highlight")
+            highlight.Name = "VLH_AnimalHighlight"
+            highlight.Adornee = model
+            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            highlight.FillTransparency = 0.8
+            highlight.OutlineTransparency = 0.15
+            highlight.Parent = model
+            item = { board = board, text = text, highlight = highlight }
+            Features.ESPObjects[model] = item
+        end
+        local _, tier, cash = getAnimalInfo(model.Name)
+        local rank = Features.TierRank(tier)
+        local color = Color3.fromHSV((0.34 + rank * 0.075) % 1, 0.6, 1)
+        item.board.Adornee = entry.part
+        item.board.MaxDistance = State.ESPDistance
+        item.text.TextColor3 = color
+        item.text.Text = string.format(
+            "%s [%s]\n%d studs | base $%s/s",
+            model.Name,
+            tier,
+            math.floor(entry.distance),
+            formatCompactNumber(cash)
+        )
+        item.highlight.Enabled = State.ESPHighlight and i <= 25
+        item.highlight.FillColor, item.highlight.OutlineColor = color, color
+    end
+    for model, item in pairs(Features.ESPObjects) do
+        if not active[model] then
+            pcall(function()
+                item.board:Destroy()
+            end)
+            pcall(function()
+                item.highlight:Destroy()
+            end)
+            Features.ESPObjects[model] = nil
+        end
+    end
+end
+function Features.ClaimChest()
+    if getPlayerAttribute("FreeChestClaimed") == true then
+        return false, "The chest has already been claimed."
+    end
+    if not remotes:FindFirstChild("FreeChestClaim") then
+        return false, "The FreeChestClaim remote is unavailable."
+    end
+    fireRemote("FreeChestClaim")
+    return true, "Claim request sent; the server checks group requirements."
+end
+function Features.Diagnostics()
+    local result = {}
+    for _, name in ipairs({
+        "HerdShoot",
+        "HerdList",
+        "EggAction",
+        "GunShopBuy",
+        "AfkUpgrade",
+        "FarmUpgrade",
+        "FreeChestClaim",
+    }) do
+        result[#result + 1] = name .. ": " .. (remotes:FindFirstChild(name) and "OK" or "MISSING")
+    end
+    result[#result + 1] = "Eggs module: " .. tostring(Modules.Eggs ~= nil)
+    result[#result + 1] = "Herd module: " .. tostring(Modules.Herd ~= nil)
+    return table.concat(result, "\n")
+end
+
+-- 11. Main farming state machine
+-- Blizzard event integration, based on the supplied FrostWeather client/shared dump.
+-- No developer remotes, paid products, fabricated rewards or forced weather.
+Features.FrostStepOptions = { "1000 shards (x1)", "2000 shards (x2)", "5000 shards (x5)" }
+function Features.FrostNow()
+    return workspace:GetServerTimeNow()
+end
+function Features.FrostAvailable()
+    local config = Modules.FrostConfig
+    return config ~= nil and config.Enabled == true and Features.FrostNow() < config.Ends
+end
+function Features.FrostMachineNear()
+    local machine = workspace:FindFirstChild("FrostWeatherMachine")
+    local root = getCharacterParts()
+    local config = Modules.FrostConfig
+    if not machine or not root or not config then
+        return false
+    end
+    local prompt = machine:FindFirstChild("Prompt", true)
+    local point = prompt and prompt:IsA("BasePart") and prompt.Position or machine:GetPivot().Position
+    return (root.Position - point).Magnitude <= (config.Machine.Reach or 12)
+end
+function Features.FrostInvoke(name, ...)
+    if not State.Running or State.ConfigLoading then
+        return nil, "Script paused."
+    end
+    if not Features.FrostAvailable() then
+        return nil, "Blizzard event unavailable or ended."
+    end
+    if getNumericAttribute("ReachStage") < Modules.FrostConfig.Keeper.UnlockStage then
+        return nil, "Reach the Snow stage to use the Frost Machine."
+    end
+    if not Features.FrostMachineNear() then
+        return nil, "Move close to the Frost Machine first."
+    end
+    local folder = replicatedStorage:FindFirstChild("FrostWeatherRemotes")
+    local remote = folder and folder:FindFirstChild(name)
+    if not remote or not remote:IsA("RemoteFunction") then
+        return nil, "Event remote unavailable."
+    end
+    local ok, response = pcall(remote.InvokeServer, remote, ...)
+    if not ok then
+        return nil, tostring(response)
+    end
+    if type(response) ~= "table" then
+        return nil, "No valid response from the event server."
+    end
+    if not response.Ok then
+        return nil, tostring(response.Text or "Event request rejected.")
+    end
+    return response, tostring(response.Text or "Completed.")
+end
+function Features.ClaimFrostReward()
+    if Features.FrostRequestBusy then
+        return false, "An event request is already running."
+    end
+    local config = Modules.FrostConfig
+    if not config then
+        return false, "Event modules are not ready."
+    end
+    local index = math.floor(getNumericAttribute("FrostClaimed")) + 1
+    local reward = config.Track.Steps[index]
+    if not reward then
+        return false, "All Blizzard milestones have been claimed."
+    end
+    if getNumericAttribute("FrostTries") < reward.Tries then
+        return false, "Next milestone is not ready."
+    end
+    Features.FrostRequestBusy = true
+    local response, message = Features.FrostInvoke("Claim", index)
+    Features.FrostRequestBusy = nil
+    if response then
+        reportAction("Blizzard Reward", message, "success")
+    end
+    return response ~= nil, message
+end
+-- Inventory labels are presentation only. Selection/config/remote calls keep
+-- the exact owned pet ID internally, so duplicate names never select another pet.
+function Features.MarkFrostInventory(pets)
+    local previous = Features.FrostInventorySnapshot
+    local snapshot, count, changed = {}, 0, previous == nil
+    for _, pet in ipairs(pets) do
+        if pet.Id ~= nil then
+            local id = tostring(pet.Id)
+            local entry = table.concat({
+                tostring(pet.Animal or pet.Name),
+                tostring(pet.Mutation),
+                tostring(pet.Cash),
+                tostring(pet.Equipped),
+                tostring(pet.NoSell),
+            }, "|")
+            snapshot[id] = entry
+            count = count + 1
+            if not previous or previous[id] ~= entry then
+                changed = true
+            end
+        end
+    end
+    if count ~= Features.FrostInventorySnapshotCount then
+        changed = true
+    end
+    Features.FrostInventorySnapshot = snapshot
+    Features.FrostInventorySnapshotCount = count
+    State.FrostInventoryReady = true
+    local selected = tostring(State.FrostPetId or "")
+    if selected ~= "" and not snapshot[selected] then
+        State.FrostPetId = ""
+        State.AutoFrostRoll = false
+        Features.FrostLastAction = "Selected pet is no longer owned. Auto roll stopped; select another pet."
+        if Features.RequestUI then
+            Features.RequestUI()
+        end
+    end
+    if changed then
+        Features.FrostInventoryVersion = (Features.FrostInventoryVersion or 0) + 1
+    end
+end
+function Features.FrostInventoryPets()
+    local pets = {}
+    for _, pet in ipairs(State.pets) do
+        if pet.Id ~= nil then
+            pets[#pets + 1] = pet
+        end
+    end
+    table.sort(pets, function(a, b)
+        local cashA, cashB = tonumber(a.Cash) or 0, tonumber(b.Cash) or 0
+        if cashA ~= cashB then
+            return cashA > cashB
+        end
+        return tostring(a.Id) < tostring(b.Id)
+    end)
+    return pets
+end
+function Features.FrostInventoryLabel(pet, index)
+    return string.format(
+        "%s | %s | $%s/s | #%d",
+        tostring(pet.Animal or pet.Name or "Animal"),
+        tostring(pet.Mutation or "None"),
+        formatCompactNumber(tonumber(pet.Cash) or 0),
+        index
+    )
+end
+function Features.FrostInventoryEligibility(pet)
+    local config = Modules.FrostConfig
+    if not config then
+        return "Loading eligibility"
+    end
+    if pet.Mutation == config.Target then
+        return "Already Frost"
+    end
+    if type(config.chance) ~= "function" then
+        return "Eligibility unavailable"
+    end
+    local ok, chance = pcall(config.chance, pet.Animal, pet.Mutation, false, 1)
+    return ok and type(chance) == "number" and chance > 0 and "Eligible" or "Not eligible"
+end
+function Features.FrostInventorySprite(pet)
+    -- Same creature atlas/offset convention used by the game's Thumbs module.
+    local icons = Modules.Icons
+    if not icons or type(icons.Creatures) ~= "table" or type(icons.Sheets) ~= "table" then
+        return nil
+    end
+    local tile = icons.Creatures[pet.Animal or pet.Name]
+    local size = tonumber(icons.Size)
+    if type(tile) ~= "table" or not size or size <= 0 then
+        return nil
+    end
+    local sheets = icons.Sheets.Normal
+    local image = type(sheets) == "table" and sheets[tile[1]] or nil
+    if type(image) ~= "string" or type(tile[2]) ~= "number" or type(tile[3]) ~= "number" then
+        return nil
+    end
+    return image, Vector2.new(tile[2] * size, tile[3] * size), Vector2.new(size, size)
+end
+
+function Features.FrostSelectedPet()
+    for _, pet in ipairs(State.pets) do
+        if tostring(pet.Id) == tostring(State.FrostPetId) then
+            return pet
+        end
+    end
+end
+function Features.RollFrostMutation()
+    if Features.FrostRequestBusy then
+        return false, "An event request is already running."
+    end
+    local config = Modules.FrostConfig
+    if not config then
+        return false, "Event modules are not ready."
+    end
+    local pet = Features.FrostSelectedPet()
+    if not pet then
+        return false, "Choose an owned pet from the inventory first."
+    end
+    if pet.Mutation == config.Target then
+        State.AutoFrostRoll = false
+        if Features.RequestUI then
+            Features.RequestUI()
+        end
+        return false, "Selected pet already has Frost; auto roll stopped."
+    end
+    local stepIndex = 1
+    for index, label in ipairs(Features.FrostStepOptions) do
+        if State.FrostRollStep == label then
+            stepIndex = index
+            break
+        end
+    end
+    local cost = config.Steps[stepIndex].Shards
+    if getNumericAttribute("FrostShards") < cost then
+        return false, "Not enough Frost Shards."
+    end
+    if type(config.chance) == "function" then
+        local ok, chance =
+            pcall(config.chance, pet.Animal, pet.Mutation, getNumericAttribute("FrostBoosts") > 0, stepIndex)
+        if not ok then
+            return false, "Could not verify this pet's Frost eligibility."
+        end
+        if not chance or chance <= 0 then
+            return false, "Selected pet is not eligible for Frost."
+        end
+    end
+    Features.FrostRequestBusy = true
+    local response, message = Features.FrostInvoke("Try", pet.Id, stepIndex)
+    Features.FrostRequestBusy = nil
+    if response then
+        if response.Frost == true then
+            State.AutoFrostRoll = false
+            if Features.RequestUI then
+                Features.RequestUI()
+            end
+            message = "Frost mutation applied; auto roll stopped."
+        else
+            message = "Frost roll completed without Frost."
+        end
+        reportAction("Frost Machine", message, response.Frost and "success" or "info")
+    end
+    return response ~= nil, message
+end
+function Features.FrostFlock()
+    local raw = getPlayerAttribute("FrostFlock") or ""
+    if Features.FrostFlockRaw ~= raw then
+        Features.FrostFlockRaw = raw
+        local ok, entries = pcall(httpService.JSONDecode, httpService, raw)
+        Features.FrostFlockEntries = ok and type(entries) == "table" and entries or {}
+    end
+    return Features.FrostFlockEntries or {}
+end
+function Features.FrostTarget()
+    local path, reach = Modules.FrostFlightPath, Modules.FrostScopeReach
+    local folder = workspace:FindFirstChild("FrostFlyers")
+    if not folder or not path or not reach then
+        return nil
+    end
+    local entries = {}
+    local now = Features.FrostNow()
+    for _, entry in pairs(Features.FrostFlock()) do
+        local flyer = path.read(entry)
+        if
+            flyer
+            and flyer.Born <= now
+            and (State.FrostMothKind == "All" or flyer.Kind == State.FrostMothKind)
+        then
+            entries[flyer.Id] = flyer
+        end
+    end
+    local best, bestKind = nil, -1
+    local kindRank = { Normal = 1, Gold = 2, Ruby = 3, Rainbow = 4 }
+    for _, part in ipairs(folder:GetChildren()) do
+        if part:IsA("BasePart") and part.Name == "FrostFlyerHit" then
+            local flyer = entries[part:GetAttribute("FlyerId")]
+            if flyer then
+                local position = path.at(flyer, now)
+                if reach.canShoot(localPlayer, position.Z) then
+                    local rank = kindRank[flyer.Kind] or 0
+                    if rank > bestKind then
+                        bestKind = rank
+                        best = { part = part, flyer = flyer }
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+function Features.RunFrostHunt()
+    -- Main runs every 50 ms, but aiming/positioning is only needed when a shot
+    -- can be attempted. Never repeat movement while the shot is on cooldown.
+    if not State.Running or not State.AutoFrostMoths then
+        return
+    end
+    local tick = os.clock()
+    if tick < (Features.NextFrostShot or 0) or tick < (Features.NextFrostScan or 0) then
+        return
+    end
+    Features.NextFrostScan = tick + 0.2
+    -- Event hunt has movement/shooting priority over normal farming while enabled.
+    State.status = "Blizzard: looking for reachable frost moths"
+    if not Features.FrostAvailable() then
+        State.status = "Blizzard: event unavailable or ended"
+        return
+    end
+    if not Modules.FrostFlightPath or not Modules.FrostScopeReach then
+        State.status = "Blizzard: loading event modules"
+        return
+    end
+    if isCutsceneQuiet() then
+        return
+    end
+    local target = Features.FrostTarget()
+    if not target then
+        return
+    end
+    if not prepareShootingPosition() then
+        State.status = "Blizzard: enter shooting position"
+        return
+    end
+    if not State.Running or not State.AutoFrostMoths or State.ConfigLoading or not target.part.Parent then
+        return
+    end
+    if os.clock() < (Features.NextFrostShot or 0) then
+        return
+    end
+    -- Recompute after positioning: moths move on a synchronized flight path.
+    local now = Features.FrostNow()
+    local position = Modules.FrostFlightPath.at(target.flyer, now)
+    if not Modules.FrostScopeReach.canShoot(localPlayer, position.Z) then
+        return
+    end
+    local gap = math.max(0.4, State.FrostShotInterval, tonumber(target.part:GetAttribute("ShotGap")) or 0)
+    Features.NextFrostShot = os.clock() + gap
+    fireRemote("ShotFx", position)
+    local sent = fireRemote("ShotTarget", target.part, position)
+    if sent then
+        Features.FrostShotRequests = (Features.FrostShotRequests or 0) + 1
+        State.status = "Blizzard: shooting " .. target.flyer.Kind .. " frost moth"
+    end
+end
+function Features.FrostStatus()
+    local config = Modules.FrostConfig
+    if not config then
+        return "Blizzard event modules are loading or unavailable on this server."
+    end
+    local nextReward = config.Track.Steps[math.floor(getNumericAttribute("FrostClaimed")) + 1]
+    local plan = replicatedStorage:GetAttribute("FrostWeatherPlan") or ""
+    local ok, data = pcall(httpService.JSONDecode, httpService, plan)
+    local weather = ok
+        and type(data) == "table"
+        and type(data.Until) == "number"
+        and data.Until > Features.FrostNow()
+    return string.format(
+        "Event: %s | Weather: %s\nFrost Shards: %s | Rolls: %s | Boosts: %s\nMilestones: %d/%d | Next: %s\nFrost moth catches confirmed: %d\nMachine: %s\n%s",
+        Features.FrostAvailable() and "Available" or "Ended / disabled",
+        weather and "Blizzard active" or "Waiting",
+        formatInteger(getNumericAttribute("FrostShards")),
+        formatInteger(getNumericAttribute("FrostTries")),
+        formatInteger(getNumericAttribute("FrostBoosts")),
+        math.floor(getNumericAttribute("FrostClaimed")),
+        #config.Track.Steps,
+        nextReward and (tostring(nextReward.Tries) .. " rolls") or "Complete",
+        Features.FrostConfirmed or 0,
+        Features.FrostMachineNear() and "In range" or "Move close to use / claim",
+        tostring(Features.FrostLastAction or "Ready.")
+    )
+end
+function Features.FrostMachineTeleport()
+    if State.AutoFrostMoths then
+        return false, "Turn off Auto Frost Moths before teleporting."
+    end
+    local machine = workspace:FindFirstChild("FrostWeatherMachine")
+    if not machine then
+        return false, "Frost Machine is not loaded."
+    end
+    if State.AutoKaitun or State.working then
+        return false, "Turn off farming/Kaitun before teleporting."
+    end
+    if not leaveTraining() then
+        return false, "Could not leave training."
+    end
+    exitScope()
+    local prompt = machine:FindFirstChild("Prompt", true)
+    local point = prompt and prompt:IsA("BasePart") and prompt.Position or machine:GetPivot().Position
+    return teleportCharacter(point + Vector3.new(0, 3, 5)), "Teleport requested near the Frost Machine."
+end
+
+local function runFarmStep()
+    if State.ConfigLoading then
+        task.wait(0.1)
+        return
+    end
+    if State.AutoFrostMoths then
+        -- Restore Kaitun's temporary control overrides, but keep the user's
+        -- Kaitun toggle so progression resumes when event hunting is disabled.
+        Features.EndKaitun()
+        Features.RunFrostHunt()
+        return
+    end
+    Features.UpdateKaitun()
+    if
+        State.AutoKaitun
+        and State.KaitunSellOverflow
+        and isBagFull()
+        and os.clock() >= (Features.NextOverflow or 0)
+    then
+        Features.NextOverflow = os.clock() + 20
+        -- Equip first so sell protection always keeps the best deployed pets.
+        equipBestPets()
+        local count = sellPetsBatch(nil)
+        if count == 0 then
+            reportAction(
+                "Kaitun",
+                "Bag full: all remaining pets are protected. Adjust Sell Protection if needed."
+            )
+        end
+    end
+    if not State.AutoCollectIndex or not cachedIndexTarget then
+        State.waitText = nil
+    end
+
+    if isCutsceneQuiet() and getSilentSnipe() ~= "scope" then
+        task.wait(0.1)
+        return
+    end
+
+    if processAffordableUpgrades() then
+        return
+    end
+
+    local bagFull = isBagFull()
+
+    if bagFull ~= (State.bagFull == true) then
+        State.bagFull = bagFull
+
+        if bagFull then
+            appendLog(
+                "Bag full: %d pets (Sell All %s, Sell Income %s); stop sniping, %s",
+                #State.pets,
+                State.AutoSellAll and "on" or "off",
+                State.AutoSellIncome and "on" or "off",
+                "train while waiting"
+            )
+        else
+            appendLog("Bag space available again: %d pets", #State.pets)
+        end
+    end
+
+    if bagFull then
+        State.waitText = "Bag full"
+    elseif State.waitText == "Bag full" then
+        State.waitText = nil
+    end
+
+    local activeQuest = selectDailyQuest(bagFull)
+
+    if activeQuest then
+        State.cycle = nil
+        State.working = true
+
+        if State.questId ~= activeQuest.Id then
+            local id2 = activeQuest.Id
+
+            State.questSince = nil
+            State.questId = id2
+
+            appendLog(
+                "Doing quest %s %s/%s",
+                tostring(activeQuest.Id),
+                tostring(activeQuest.Got),
+                tostring(activeQuest.Goal)
+            )
+        end
+
+        setFarmJob(
+            "quest " .. tostring(activeQuest.Id),
+            activeQuest.Id == "Train" and "training" or "sniping"
+        )
+
+        if activeQuest.Id == "Train" then
+            runTrainingStep()
+        else
+            runSnipingStep(targetedQuestTypes[activeQuest.Id] and activeQuest or nil)
+        end
+
+        return
+    end
+
+    if State.questId then
+        State.questSince = nil
+        State.questId = nil
+    end
+
+    if
+        bagFull
+        and (
+            State.AutoCycle
+            or State.AutoTrain
+            or State.AutoSnipe
+            or State.AutoCollectIndex
+            or selectDailyQuest()
+        )
+    then
+        State.working = true
+        setFarmJob("training", "bag full")
+        runTrainingStep()
+        return
+    end
+
+    local missingIndexTarget = getMissingIndexTarget()
+
+    if missingIndexTarget then
+        State.cycle = nil
+        State.working = true
+
+        if hasQuestTargetInReach(missingIndexTarget) then
+            State.indexSeen = os.clock()
+        end
+
+        local indexSeen = State.indexSeen
+
+        local recentIndexTargetSeen = indexSeen
+        recentIndexTargetSeen = indexSeen and os.clock() - State.indexSeen < 2
+
+        if recentIndexTargetSeen then
+            State.indexWait = nil
+        else
+            State.indexWait = State.indexWait or os.clock()
+        end
+
+        local indexWait = State.indexWait and os.clock() - State.indexWait or 0
+
+        if indexWait > 0 and os.clock() - (State.indexWaitLog or -99) > 60 then
+            State.indexWaitLog = os.clock()
+
+            appendLog(
+                "Collect Index: waiting for %s (stage %s), waited %.0fs",
+                tostring(State.indexNames),
+                tostring(missingIndexTarget.stage.name),
+                indexWait
+            )
+        end
+
+        if
+            not recentIndexTargetSeen
+            and (State.AutoCycle or State.AutoTrain)
+            and getSilentSnipe() ~= "scope"
+        then
+            local stage = missingIndexTarget.stage
+            local now6 = os.clock()
+            local clock = os.clock
+            local sniping = clock()
+
+            State.questSince = nil
+            State.sniping = sniping
+            State.wantAt = now6
+            State.want = stage
+            State.waitText = "Wait " .. tostring(State.indexNames)
+
+            setFarmJob("index: training", "waiting for " .. tostring(State.indexNames))
+            runTrainingStep()
+        else
+            State.waitText = not recentIndexTargetSeen and "Wait " .. tostring(State.indexNames) or nil
+            setFarmJob("index: sniping", tostring(State.indexNames))
+            runSnipingStep(missingIndexTarget)
+        end
+
+        return
+    end
+
+    if State.AutoCycle then
+        State.working = true
+        local cycle = State.cycle
+
+        if not cycle then
+            cycle = { phase = "train", at = os.clock(), n = State.sniped or 0 }
+            State.cycle = cycle
+        end
+
+        if cycle.phase == "train" then
+            if os.clock() - cycle.at >= State.CycleTrain then
+                State.cycle = { phase = "snipe", at = os.clock(), n = State.sniped or 0 }
+                appendLog("Cycle: switching to sniping | %s", describePlayerStats())
+            else
+                setFarmJob("cycle: training", "training phase")
+                runTrainingStep()
+            end
+        elseif (State.sniped or 0) - cycle.n >= State.CycleSnipes then
+            State.cycle = { phase = "train", at = os.clock(), n = State.sniped or 0 }
+            appendLog("Cycle: switching to training | %s", describePlayerStats())
+            task.wait(0.1)
+        else
+            setFarmJob("cycle: sniping", "sniping phase")
+            runSnipingStep()
+        end
+
+        return
+    end
+
+    State.cycle = nil
+
+    if State.AutoSnipe then
+        State.working = true
+        setFarmJob("sniping", "Auto Snipe")
+        runSnipingStep()
+    elseif State.AutoTrain then
+        State.working = true
+        setFarmJob("training", "Auto Training")
+        runTrainingStep()
+    else
+        setFarmJob("idle", "no automation enabled")
+        stopActiveFarmJob()
+    end
+end
+
+-- 12. Pet visibility and game event subscriptions
+local hiddenPetProperties = {}
+
+local function rememberVisibilityProperty(key17)
+    local visibilityCache = hiddenPetProperties
+
+    if visibilityCache[key17] ~= nil then
+        return
+    end
+
+    if key17:IsA("BasePart") then
+        hiddenPetProperties[key17] = { "LocalTransparencyModifier", key17.LocalTransparencyModifier }
+        key17.LocalTransparencyModifier = 1
+    elseif key17:IsA("Decal") then
+        hiddenPetProperties[key17] = { "Transparency", key17.Transparency }
+        key17.Transparency = 1
+    elseif
+        key17:IsA("BillboardGui")
+        or key17:IsA("ParticleEmitter")
+        or key17:IsA("Beam")
+        or key17:IsA("Trail")
+        or key17:IsA("Highlight")
+        or key17:IsA("Light")
+    then
+        hiddenPetProperties[key17] = { "Enabled", key17.Enabled }
+        key17.Enabled = false
+    end
+end
+
+local function restorePetVisibility()
+    for key18, value36 in pairs(hiddenPetProperties) do
+        pcall(function()
+            key18[value36[1]] = value36[2]
+        end)
+    end
+
+    hiddenPetProperties = {}
+    local petsAttr
+
+    if State.petsAttr ~= nil then
+        petsAttr = State.petsAttr
+        State.petsAttr = nil
+        pcall(function()
+            localPlayer:SetAttribute("ShowOtherPets", petsAttr[1])
+        end)
+    end
+end
+
+local function hideOtherPlayersPets()
+    local visibilityState = State
+
+    if visibilityState.petsAttr == nil then
+        State.petsAttr = { getPlayerAttribute("ShowOtherPets") }
+    end
+
+    if getPlayerAttribute("ShowOtherPets") ~= false then
+        localPlayer:SetAttribute("ShowOtherPets", false)
+    end
+
+    local function hidePetInstance(instance2)
+        rememberVisibilityProperty(instance2)
+
+        for _, value37 in ipairs(instance2:GetDescendants()) do
+            rememberVisibilityProperty(value37)
+        end
+    end
+
+    local petsView = workspace:FindFirstChild("PetsView")
+    local iterateOtherPets = ipairs
+
+    for _, otherPetModel in iterateOtherPets(petsView and petsView:GetChildren() or {}) do
+        if otherPetModel:IsA("Model") and otherPetModel.Name ~= "MyPets" then
+            hidePetInstance(otherPetModel)
+        end
+    end
+
+    for _, value38 in ipairs(collectionService:GetTagged("HeldPetTool")) do
+        local getPlayerFromCharacter = value38.Parent and players:GetPlayerFromCharacter(value38.Parent)
+
+        if getPlayerFromCharacter and getPlayerFromCharacter ~= localPlayer then
+            hidePetInstance(value38)
+        end
+    end
+
+    for key19 in pairs(hiddenPetProperties) do
+        if key19.Parent == nil then
+            hiddenPetProperties[key19] = nil
+        end
+    end
+end
+
+local function connectRemoteEvent(remoteName, callback)
+    local findFirstChild4 = remotes:FindFirstChild(remoteName)
+
+    if findFirstChild4 and findFirstChild4:IsA("RemoteEvent") then
+        connectManaged(findFirstChild4.OnClientEvent, callback)
+    end
+end
+
+connectRemoteEvent("HerdSpawn", function(entry)
+    if State.watchTop and type(entry) == "table" and entry.Stage == State.watchTop then
+        cacheHerdEntry(entry)
     end
 end)
 
- 
- 
-local function VLHDiscordInviteCode(url)
-    if type(url)~="string" then return nil end
-    local code=url:match("^https?://discord%.gg/([%w_-]+)")
-        or url:match("^https?://discord%.com/invite/([%w_-]+)")
-        or url:match("^https?://www%.discord%.com/invite/([%w_-]+)")
-    if code and #code<=64 then return code end
-    return nil
+connectRemoteEvent(
+    "HerdKill",
+    function(
+        key20,
+        shooterUserId,
+        animalName,
+        scale,
+        mutation,
+        isMystery,
+        petId,
+        bonusDrops,
+        hasSpecialReveal,
+        skipReveal
+    )
+        herdEntries[key20] = nil
+
+        if shooterUserId ~= localPlayer.UserId then
+            return
+        end
+
+        local killLockDuration = estimateKillLock(
+            scale,
+            mutation,
+            isMystery,
+            bonusDrops,
+            hasSpecialReveal == true,
+            skipReveal == true
+        )
+
+        appendLog(
+            "KILL %s x%s %s mystery=%s pet=%s seen=%s | %.2fs since last kill, estimated lock %.1fs",
+            tostring(animalName),
+            tostring(scale),
+            tostring(mutation),
+            tostring(isMystery),
+            tostring(petId),
+            tostring(skipReveal),
+            os.clock() - State.lastKill,
+            killLockDuration
+        )
+
+        State.lastKill = os.clock()
+
+        State.readyAt = os.clock()
+            + killLockDuration
+            - (
+                getSilentSnipe() == "scope" and 0
+                or skipReveal == true and math.max(killLockDuration - 4, 0)
+                or TIMING.ProbeEarly
+            )
+
+        State.kills = State.kills + 1
+        State.newPet = true
+
+        caughtHerdIds[key20] = true
+        local _, tier2, estimatedPetCash = getAnimalInfo(tostring(animalName))
+
+        if State.PetPopup and State.OnCatch then
+            task.spawn(function()
+                local function findNewlyCaughtPet()
+                    for _, value39 in ipairs(State.pets) do
+                        if value39.Id == petId then
+                            return value39
+                        end
+                    end
+                end
+
+                waitUntil(findNewlyCaughtPet, 1)
+                local caughtPet = findNewlyCaughtPet()
+
+                local ok20, result13 = pcall(State.OnCatch, {
+                    name = tostring(animalName),
+                    tier = tier2,
+                    scale = tonumber(scale) or 1,
+                    mutation = mutation,
+                    cash = caughtPet and tonumber(caughtPet.Cash) or estimatedPetCash,
+                })
+
+                if not ok20 and not State.popErr then
+                    State.popErr = true
+                    appendLog("Catch notification ERROR: %s", tostring(result13))
+                end
+            end)
+        end
+
+        invalidateCaughtIndexCache(tostring(animalName))
+
+        reportAction(
+            "Caught",
+            tostring(animalName)
+                .. " ["
+                .. tier2
+                .. "] x"
+                .. tostring(scale)
+                .. (mutation and " " .. tostring(mutation) or "")
+        )
+    end
+)
+
+connectRemoteEvent("EggState", function(eggState)
+    if type(eggState) ~= "table" then
+        return
+    end
+
+    State.pets = type(eggState.Pets) == "table" and eggState.Pets or {}
+    Features.MarkFrostInventory(State.pets)
+end)
+
+connectRemoteEvent("FrostFlyerCaught", function()
+    Features.FrostConfirmed = (Features.FrostConfirmed or 0) + 1
+end)
+
+for _, value40 in ipairs({ "EggResult", "GunShopResult" }) do
+    connectRemoteEvent(value40, function(response)
+        if type(response) == "table" and response.Text then
+            appendLog("S->C %s: %s %s", value40, tostring(response.Ok), tostring(response.Text))
+            if State.OnReport then
+                pcall(
+                    State.OnReport,
+                    value40,
+                    tostring(response.Text),
+                    response.Ok == false and "error" or "success"
+                )
+            end
+        end
+    end)
 end
-local function VLHDiscordCounts(body)
-    local ok,data=pcall(function()return f:JSONDecode(body or "")end)
-    if not ok or type(data)~="table" then return nil,nil end
-    local members=tonumber(data.approximate_member_count)
-    local online=tonumber(data.approximate_presence_count)
-    if not members or not online or members<0 or online<0 or members>=math.huge or online>=math.huge then return nil,nil end
-    return math.floor(members),math.floor(online)
-end
-local function VLHShowDiscord(members,online)
-    if fP then return end
-    pcall(discordMembersLabel.Set,"Discord Members: "..tostring(members))
-    pcall(discordOnlineLabel.Set,"Discord Online: "..tostring(online))
-end
-task.spawn(function()
-    while not fP do
-        local code=VLHDiscordInviteCode(fL.DiscordURL)
-        local body=code and de("https://discord.com/api/v10/invites/"..code.."?with_counts=true") or nil
-        if fP then return end
-        local members,online=VLHDiscordCounts(body)
-        if members and online then VLHShowDiscord(members,online)
-        else VLHShowDiscord("Unavailable","Unavailable") end
-        task.wait(120)
+
+connectManaged(localPlayer.Idled, function()
+    if not (State.Running and State.AntiAFK) then
+        return
+    end
+
+    local antiAfkSucceeded = pcall(function()
+        local idleVirtualUser = virtualUser
+        idleVirtualUser:CaptureController()
+        idleVirtualUser:ClickButton2(Vector2.new())
+    end) or pcall(function()
+        local idleInputManager = virtualInputManager
+        idleInputManager:SendKeyEvent(true, Enum.KeyCode.F15, false, game)
+        idleInputManager:SendKeyEvent(false, Enum.KeyCode.F15, false, game)
+    end)
+
+    if not antiAfkSucceeded and not State.afkErr then
+        State.afkErr = true
+        appendLog("Anti-AFK: no supported method is available in this executor")
     end
 end)
 
- 
- 
-local originalAddSection=communityTab.AddSection
-function communityTab:AddSection(config)
-    local name=type(config)=="table" and (config.Name or config.Title or config[1]) or config
-    if type(name)=="string" and string.lower(name)=="community" then return communitySection end
-    return originalAddSection(self,config)
-end
-communityTab.VLHSection=communityTab.AddSection
-local originalAddMedia=communitySection.AddMedia
-function communitySection:AddMedia(config)
-    if type(config)=="table" and config.Name=="VLH Landscape Banner" then return communityBanner end
-    return originalAddMedia(self,config)
-end
-communitySection.AddBanner=communitySection.AddMedia
-communitySection.AddLogo=communitySection.AddMedia
-local originalAddButton=communitySection.AddButton
-function communitySection:AddButton(config)
-    local name=type(config)=="table" and (config.Name or config[1]) or nil
-    if name=="Copy Discord Link" then return communityButton end
-    return originalAddButton(self,config)
-end
-local originalAddGroup=fL.AddTabGroup
-function fL:AddTabGroup(name,options)
-    local groupName=tostring(name or (type(options)=="table" and options.Name) or "Group")
-    if string.lower(groupName)=="community" then activeTabGroup=communityGroup;return communityGroup end
-    return originalAddGroup(self,name,options)
-end
-fL.AddCategory=fL.AddTabGroup
-fL.Category=fL.AddTabGroup
-fL.VLHCategory=fL.AddTabGroup
-fL.VLHAddCategory=fL.AddTabGroup
-fL.VLHAddTabGroup=fL.AddTabGroup
-fL.VLHTabGroup=fL.AddTabGroup
-local originalAddTab=fL.AddTab
-local hasUserTab=false
-function fL:AddTab(config,icon)
-    local normalized=normalizeVLHTabConfig(config,icon)
-    local name=normalized[1] or normalized.Name or normalized.Title or "Tab"
-    local requested=normalized.Group or normalized.Category
-    local group=(type(requested)=="table" and requested) or (type(requested)=="string" and tabGroups[requested]) or activeTabGroup
-    if group==communityGroup and type(name)=="string" and (string.lower(name)=="discord" or string.lower(name)=="overview") then return communityTab end
-    local tab=originalAddTab(self,normalized)
-    if not hasUserTab then
-        hasUserTab=true
-        if iJ==communityTab and tab and tab.Select then tab.Select() end
+local Library, Window
+
+function environment.SFATestStop()
+    if not State.Running then
+        return
     end
-    return tab
-end
-fL.VLHTab=fL.AddTab
-function fL:GetLogs()return eq:GetLogs()end
-function fL:ClearLogs()return eq:ClearLogs()end
-function fL:ReportError(source,message)return eq:ReportError(source,message)end
-activeTabGroup=nil
- 
-fL.VLHDestroy=fL.Destroy
-return fL end;
-eq.VLHCreateWindow=eq.CreateWindow
-eq.VLHOpenDiscord=function()
-    local ok=pcall(function()h:OpenBrowserWindow(eq.DiscordURL)end)
-    if not ok and setclipboard then
-        pcall(setclipboard, eq.DiscordURL)
-        eq:SetNotification({Content="Discord invite copied to clipboard."})
+
+    if State.working and isHuntOpen() and Modules.Scope then
+        pcall(Modules.Scope.exit)
     end
-    return ok
+
+    if Features.EndKaitun then
+        Features.EndKaitun()
+    end
+    if Features.ClearESP then
+        Features.ClearESP()
+    end
+    State.Running = false
+    State.OnReport = nil
+    State.OnCatch = nil
+    if Window then
+        pcall(function()
+            Window:Destroy()
+        end)
+        Window = nil
+    end
+    pcall(function()
+        runService:UnbindFromRenderStep("SFA_Aim")
+    end)
+
+    for _, value41 in ipairs(connections) do
+        pcall(function()
+            value41:Disconnect()
+        end)
+    end
+
+    connections = {}
+
+    if State.working then
+        if getPlayerAttribute("AfkTraining") then
+            fireRemote("AfkLeave")
+        end
+    end
+
+    saveLog()
 end
-local oD= {}
 
-function oD.IsDict(c3)return type(c3)=="table"and c3[1]==nil and next(c3)~=nil end;
-function oD.Merge(ch, du)local aI= {}
+-- 13. Remote-only VLHLIB loader, native UI controls, and native notifications
+local uiLoaded, uiLoadError = pcall(function()
+    local LIBRARY_URL = "https://raw.githubusercontent.com/RexzVeloria/VLHLIB/refs/heads/main/VLHLIBLARY.lua"
+    local function resolveLibrary(export)
+        if type(export) ~= "table" then
+            return nil
+        end
+        local library = type(export.Library) == "table" and export.Library or export
+        if type(library.CreateWindow) ~= "function" then
+            return nil
+        end
+        if type(library.SetNotification) ~= "function" then
+            return nil
+        end
+        return library
+    end
+    local function executeLibrary(source)
+        if type(source) ~= "string" or source == "" then
+            error("The library response is empty")
+        end
+        local chunk, err = loadstring(source, "VLHLIB")
+        if not chunk then
+            error(tostring(err))
+        end
+        local library = resolveLibrary(chunk())
+        if not library then
+            error("Expected Library or {Library = Library}; incompatible API")
+        end
+        return library
+    end
+    Features.StartupCheckpoint("06 - downloading URL library")
+    local loaded, remoteResult = pcall(function()
+        local source = game:HttpGet(LIBRARY_URL)
+        Features.StartupCheckpoint("07 - URL received; executing library")
+        return executeLibrary(source)
+    end)
+    if not loaded then
+        error("Could not load VLHLIB from the URL: " .. tostring(remoteResult))
+    end
+    Library = remoteResult
+    Features.StartupCheckpoint("08 - library ready; preparing menu")
+    Features.LibrarySource = "GitHub URL only"
 
-for aZ,
-a_ in pairs(ch)do aI[aZ]=a_ end;
-if type(du)~="table"then return aI end;
-for aZ,
-a_ in pairs(du)do if oD.IsDict(a_)and oD.IsDict(ch[aZ])then aI[aZ]=oD.Merge(ch[aZ], a_)else aI[aZ]=a_ end end;
-return aI end;
-function oD.Defaults()return {
-    Title="Veloria Hub",
-    Description="Verify your key to continue.",
-    Icon="rbxassetid://117785011367332",
-    AccountIndependent=true,
-    AllowMultipleAccounts=true,
-    HWIDMode="Disabled",
-    Window= {
-        Width=360,
-        Scale=1,
-        Padding=14,
-        CornerRadius=12,
-        Border=true,
-        BorderTransparency=0.25,
-        BackgroundTransparency=0.02,
-        Backdrop=true,
-        BackdropTransparency=0.5,
-        CloseButton=true,
-        CloseBehavior="Destroy",
-        DisplayOrder=150
+    -- Script-owned text is English. Server-provided messages are left unchanged.
+    local function translate(text)
+        return tostring(text)
+    end
+
+    local tabDefinitions = {
+        {
+            id = "farm",
+            label = "Main Farm",
+            sections = {
+                {
+                    title = "TRAINING + SNIPE CYCLE",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoCycle",
+                            name = "Training + Snipe Cycle",
+                            desc = "Alternate training and sniping",
+                        },
+                        {
+                            t = "slider",
+                            id = "CycleTrain",
+                            name = "Training Time",
+                            min = 5,
+                            max = 600,
+                            unit = " s",
+                        },
+                        {
+                            t = "slider",
+                            id = "CycleSnipes",
+                            name = "Snipes per Cycle",
+                            min = 1,
+                            max = 30,
+                            unit = " snipes",
+                        },
+                    },
+                },
+                {
+                    title = "FARMING",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoSnipe",
+                            name = "Auto Snipe",
+                            desc = "Shoot the best rarity nonstop",
+                        },
+                        {
+                            t = "toggle",
+                            id = "SilentSnipe",
+                            name = "Silent Snipe",
+                            desc = "Silent remote shots only. Never switches to scope after misses. Turn off to use scope.",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoTrain",
+                            name = "Auto Training",
+                            desc = "Train at your own target",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoTapBoost",
+                            name = "Auto Tap x2",
+                            desc = "Tap the x2 popup while training",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoQuest",
+                            name = "Auto Daily Quest / Bounty Hunter",
+                            desc = "Do quests first, then claim rewards (stage 5+)",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoCollectIndex",
+                            name = "Auto Collect Index",
+                            desc = "Catch every missing animal, lowest map first",
+                        },
+                    },
+                },
+                {
+                    title = "ANIMALS",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoEquipBest",
+                            name = "Auto Equip Best",
+                            desc = "After catching a new animal",
+                        },
+                    },
+                },
+            },
+        },
+        {
+            id = "upg",
+            label = "Upgrades",
+            sections = {
+                {
+                    title = "AUTO BUY",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoBuyGun",
+                            name = "Auto Buy Gun",
+                            desc = "Next gun in the shop (goes to the shop)",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoUpTarget",
+                            name = "Auto Upgrade Target",
+                            desc = "Training target on your farm",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoUpFarm",
+                            name = "Auto Upgrade Farm",
+                            desc = "More animal slots",
+                        },
+                    },
+                },
+            },
+        },
+        {
+            id = "rew",
+            label = "Rewards",
+            sections = {
+                {
+                    title = "CLAIMS",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoIndex",
+                            name = "Auto Index",
+                            desc = "Claim trails of completed maps",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoReroll",
+                            name = "Auto Free Reroll",
+                            desc = "Free reroll only, for luck quests at 0",
+                        },
+                        {
+                            t = "toggle",
+                            id = "AutoOffline",
+                            name = "Auto Offline",
+                            desc = "Claim offline earnings",
+                        },
+                    },
+                },
+            },
+        },
+        {
+            id = "sell",
+            label = "Sell",
+            sections = {
+                {
+                    title = "SELL WITH INCOME /S",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoSellIncome",
+                            name = "Sell with Income /s",
+                            desc = "Auto sell animals below the income limit",
+                        },
+                        {
+                            t = "num",
+                            id = "SellIncome",
+                            name = "Income Limit ($/s)",
+                            desc = "Type a number: 500, 10K, 2.5M, 1B",
+                        },
+                        {
+                            t = "slider",
+                            id = "SellIncomeEvery",
+                            name = "Sell Interval",
+                            min = 5,
+                            max = 600,
+                            unit = " s",
+                        },
+                    },
+                },
+                {
+                    title = "SELL ALL",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "AutoSellAll",
+                            name = "Sell All",
+                            desc = "Auto sell every animal not on your farm",
+                        },
+                        {
+                            t = "slider",
+                            id = "SellAllEvery",
+                            name = "Sell All Interval",
+                            min = 5,
+                            max = 600,
+                            unit = " s",
+                        },
+                    },
+                },
+            },
+        },
+        {
+            id = "set",
+            label = "Settings",
+            sections = {
+                {
+                    title = "INTERFACE",
+                    items = {
+                        {
+                            t = "toggle",
+                            id = "PetPopup",
+                            name = "Catch Popup",
+                            desc = "Animal card in the bottom right",
+                        },
+                    },
+                },
+                {
+                    title = "SYSTEM",
+                    items = {
+                        { t = "toggle", id = "AntiAFK", name = "Anti-AFK", desc = "Avoid idle kicks" },
+                        {
+                            t = "toggle",
+                            id = "HideOtherPets",
+                            name = "Hide Others Pets",
+                            desc = "Hide animals of other players (client only)",
+                        },
+                    },
+                },
+            },
+        },
     }
-    ,
-    Appearance= {
-        Panel=Z.White,
-        Accent=Z.White,
-        Text=Z.Text,
-        SubText=Z.Sub,
-        Border=Z.White,
-        Button=Z.White,
-        ButtonText=Color3.fromRGB(14, 14, 14),
-        Secondary=Z.White,
-        Input=Z.Field,
-        InputText=Z.Text,
-        Success=Z.White,
-        Error=Z.Red,
-        Warning=Color3.fromRGB(214, 214, 214),
-        Info=Z.AccentSoft,
-        Font=Enum.Font.Gotham,
-        FontBold=Enum.Font.GothamBold,
-        IconSize=16,
-        IconAlign="Left",
-        Animations=true,
-        AnimationTime=0.2,
-        ReducedMotion=false
+
+    function Features.StageOptions()
+        local result = { "Highest reachable", "All reachable" }
+        local stages = getLoadedStages()
+        table.sort(stages, function(a, b)
+            return a.i < b.i
+        end)
+        for _, stage in ipairs(stages) do
+            result[#result + 1] = tostring(stage.i)
+        end
+        return result
+    end
+
+    table.insert(tabDefinitions, 2, {
+        id = "kaitun",
+        label = "Auto Kaitun",
+        sections = {
+            {
+                title = "Kaitun Progression",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "AutoKaitun",
+                        name = "Auto Kaitun",
+                        desc = "Train/snipe, buy gun, upgrade target & farm, equip best. Controls managed while active.",
+                    },
+                    {
+                        t = "multichoice",
+                        id = "KaitunRarities",
+                        name = "Kaitun Target Rarities",
+                        options = Features.Tiers,
+                        desc = "Select multiple exact rarities. Empty = no targets. Snipe filters also apply when enabled.",
+                    },
+                    {
+                        t = "choice",
+                        id = "KaitunPriority",
+                        name = "Kaitun Target Priority",
+                        options = { "Rarest", "Income", "Nearest" },
+                        desc = "Rarest prioritizes rarity across all loaded, reachable stages; income breaks ties.",
+                    },
+                    {
+                        t = "slider",
+                        id = "KaitunTrainSeconds",
+                        name = "Kaitun Training Time",
+                        min = 5,
+                        max = 600,
+                        unit = " s",
+                    },
+                    { t = "slider", id = "KaitunShots", name = "Kaitun Snipes per Cycle", min = 1, max = 30 },
+                    {
+                        t = "slider",
+                        id = "KaitunGoalStage",
+                        name = "Stop at Reach Stage (0 = nonstop)",
+                        min = 0,
+                        max = 60,
+                    },
+                    {
+                        t = "toggle",
+                        id = "KaitunQuests",
+                        name = "Kaitun Daily Quests",
+                        desc = "Off = prioritize progression; On = prioritize incomplete bounty quests.",
+                    },
+                    {
+                        t = "toggle",
+                        id = "KaitunSellOverflow",
+                        name = "Kaitun Sell When Full",
+                        desc = "Equip best first. Only sell unequipped pets allowed by Sell Protection.",
+                    },
+                },
+            },
+        },
+    })
+    table.insert(tabDefinitions, {
+        id = "filter",
+        label = "Filters",
+        sections = {
+            {
+                title = "Snipe Filter",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "TargetFilter",
+                        name = "Enable Snipe Filter",
+                        desc = "Filters apply to normal farming AND quests/index. Restrictive filters can block quests.",
+                    },
+                    {
+                        t = "multichoice",
+                        id = "TargetRarities",
+                        name = "Target Rarities",
+                        desc = "Select multiple exact rarities. Empty = no targets; not a minimum-rarity threshold.",
+                        options = Features.Tiers,
+                    },
+                    {
+                        t = "text",
+                        id = "TargetNames",
+                        name = "Animal Name Filter",
+                        desc = "Comma-separated name fragments. Empty = all; example: dragon,tiger",
+                    },
+                    {
+                        t = "choice",
+                        id = "TargetStage",
+                        name = "Target Stage",
+                        options = Features.StageOptions(),
+                    },
+                    {
+                        t = "choice",
+                        id = "TargetPriority",
+                        name = "Target Priority",
+                        options = { "Rarity", "Income", "Nearest" },
+                    },
+                },
+            },
+            {
+                title = "Sell Protection",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "ProtectRarePets",
+                        name = "Protect Rare Pets",
+                        desc = "Applies to Sell All, Sell Income and Kaitun overflow.",
+                    },
+                    {
+                        t = "choice",
+                        id = "ProtectTier",
+                        name = "Protect Rarity and Above",
+                        options = Features.Tiers,
+                    },
+                    {
+                        t = "toggle",
+                        id = "ProtectMutations",
+                        name = "Protect Mutated Pets",
+                        desc = "Uses inventory Mutation field; does not guess pre-catch mutations.",
+                    },
+                },
+            },
+        },
+    })
+    table.insert(tabDefinitions, {
+        id = "esp",
+        label = "Animal ESP",
+        sections = {
+            {
+                title = "ESP - Loaded Herd Models",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "ESPAnimals",
+                        name = "Animal ESP",
+                        desc = "Loaded HerdView animals only. Shows name, rarity, distance and base income.",
+                    },
+                    {
+                        t = "multichoice",
+                        id = "ESPRarities",
+                        name = "ESP Rarities",
+                        options = Features.Tiers,
+                        desc = "Select the exact rarities to display. Multiple selections allowed. Empty = no animals.",
+                    },
+                    {
+                        t = "toggle",
+                        id = "ESPUseFilter",
+                        name = "ESP Also Apply Snipe Filter",
+                        desc = "Optional: also apply the snipe filter. ESP rarity selections still apply.",
+                    },
+                    {
+                        t = "toggle",
+                        id = "ESPHighlight",
+                        name = "ESP Highlight",
+                        desc = "Nearest 25 highlights; label limit can be higher.",
+                    },
+                    {
+                        t = "slider",
+                        id = "ESPDistance",
+                        name = "ESP Max Distance",
+                        min = 100,
+                        max = 5000,
+                        unit = " studs",
+                    },
+                    { t = "slider", id = "ESPLimit", name = "ESP Label Limit", min = 5, max = 80 },
+                },
+            },
+        },
+    })
+    table.insert(tabDefinitions, {
+        id = "tools",
+        label = "Tools",
+        sections = {
+            {
+                title = "Extra Rewards",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "AutoFreeChest",
+                        name = "Auto Free Chest",
+                        desc = "Checks every 120 seconds until claimed. Group requirements still apply.",
+                    },
+                },
+            },
+        },
+    })
+
+    table.insert(tabDefinitions, {
+        id = "event",
+        label = "Blizzard Event",
+        sections = {
+            {
+                title = "Frost Moth Hunting",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "AutoFrostMoths",
+                        name = "Auto Frost Moths",
+                        desc = "Prioritizes reachable moths over regular farming while enabled. No forced weather or range bypass.",
+                    },
+                    {
+                        t = "choice",
+                        id = "FrostMothKind",
+                        name = "Frost Moth Type",
+                        options = { "All", "Normal", "Gold", "Ruby", "Rainbow" },
+                    },
+                    {
+                        t = "slider",
+                        id = "FrostShotInterval",
+                        name = "Frost Shot Interval",
+                        min = 1,
+                        max = 10,
+                        unit = " s",
+                    },
+                },
+            },
+            {
+                title = "Milestone Rewards",
+                items = {
+                    {
+                        t = "toggle",
+                        id = "AutoFrostClaim",
+                        name = "Auto Claim Blizzard Rewards",
+                        desc = "Claims earned milestones in order while near the Frost Machine. Does not unlock unearned rewards.",
+                    },
+                },
+            },
+            {
+                title = "Frost Machine",
+                items = {
+                    {
+                        t = "inventory",
+                        id = "FrostPetId",
+                        name = "Frost Inventory Pet",
+                        desc = "Select an owned pet by name or picture. No ID entry needed.",
+                    },
+                    {
+                        t = "choice",
+                        id = "FrostRollStep",
+                        name = "Frost Roll Cost",
+                        options = Features.FrostStepOptions,
+                    },
+                    {
+                        t = "toggle",
+                        id = "AutoFrostRoll",
+                        name = "Auto Roll Frost Mutation",
+                        desc = "Spends Frost Shards on the selected pet every 8 seconds near the machine. Stops on Frost. No Robux purchases.",
+                    },
+                },
+            },
+        },
+    })
+
+    -- Predictable navigation; Settings stays last and there is no Home page.
+    local tabOrder = {
+        farm = 1,
+        kaitun = 2,
+        filter = 3,
+        esp = 4,
+        upg = 5,
+        rew = 6,
+        sell = 7,
+        tools = 8,
+        event = 9,
+        set = 10,
     }
-    ,
-    Authentication= {
-        DefaultMode="API",
-        Placeholder="Enter your key...",
-        PasswordPlaceholder="Enter the password...",
-        VerifyText="Verify",
-        GetKeyText="Get Key",
-        LoadingText="Verifying...",
-        GetKeyLoadingText="Preparing link...",
-        SuccessText="Key verified.",
-        Timeout=10,
-        Retry= {
-            Attempts=1,
-            Delay=1.5
+    table.sort(tabDefinitions, function(left, right)
+        return (tabOrder[left.id] or 100) < (tabOrder[right.id] or 100)
+    end)
+
+    local controls = {}
+    local statusLabel, sessionLabel, eventLabel
+    local rebuilding = false
+    local syncingControls = false
+    local syncPending = false
+    local buildWindow
+    local itemDefinitions = {}
+    for _, tab in ipairs(tabDefinitions) do
+        for _, section in ipairs(tab.sections) do
+            for _, item in ipairs(section.items) do
+                itemDefinitions[item.id] = item
+            end
+        end
+    end
+    local lastNotifications = {}
+
+    -- All visible notifications are rendered by the library itself.
+    local function notify(title, content, kind, duration)
+        title, content = translate(title), translate(content)
+        local signature = title .. "\0" .. content
+        local timestamp = os.clock()
+        if lastNotifications[signature] and timestamp - lastNotifications[signature] < 0.8 then
+            return
+        end
+        lastNotifications[signature] = timestamp
+        for key, at in pairs(lastNotifications) do
+            if timestamp - at > 15 then
+                lastNotifications[key] = nil
+            end
+        end
+        local ok, err = pcall(function()
+            Library:SetNotification({
+                Title = title,
+                Content = content,
+                Type = kind or "info",
+                Delay = duration or 4,
+            })
+        end)
+        if not ok then
+            State.LastNotificationError = tostring(err)
+        end
+    end
+
+    local function report(title, content, kind)
+        if title ~= "Caught" then
+            appendLog("MENU %s: %s", tostring(title), tostring(content))
+        end
+        notify(title, content, kind)
+    end
+
+    function State.OnReport(title, content, kind)
+        -- Catch events have their own library notification; avoid duplicate cards.
+        if title == "Caught" then
+            return
+        end
+        report(title, content, kind or "success")
+    end
+
+    function State.OnCatch(pet)
+        if not State.Running or not State.PetPopup then
+            return
+        end
+        local content = string.format(
+            "%s [%s] x%s\nMutation: %s | Income: $%s/s",
+            tostring(pet.name or "Animal"),
+            tostring(pet.tier or "Common"),
+            tostring(pet.scale or 1),
+            tostring(pet.mutation or "Normal"),
+            formatCompactNumber(pet.cash or 0)
+        )
+        -- Even the catch card is a normal native notification, not a custom popup.
+        notify("Caught", content, "success", 5)
+    end
+
+    -- VLHLIB returns arrays from ALL dropdowns, including single-choice ones.
+    -- Its constructor and Set method can invoke callbacks too.
+    local function normalizeControlValue(item, value)
+        if item.t == "inventory" then
+            if type(value) == "table" then
+                value = value[1]
+            end
+            if type(value) ~= "string" and type(value) ~= "number" then
+                return nil
+            end
+            return tostring(value)
+        elseif item.t == "choice" then
+            if type(value) == "table" then
+                value = value[1]
+            end
+            if type(value) ~= "string" then
+                return nil
+            end
+            for _, option in ipairs(item.options or {}) do
+                if option == value then
+                    return value
+                end
+            end
+            return nil
+        elseif item.t == "multichoice" then
+            return Features.NormalizeESPRarities(value)
+        elseif item.t == "toggle" then
+            return value == true
+        elseif item.t == "slider" then
+            local number = tonumber(value)
+            if not number or number ~= number or math.abs(number) == math.huge then
+                return nil
+            end
+            return math.clamp(math.floor(number + 0.5), item.min, item.max)
+        end
+        return value
+    end
+
+    local function valuesEqual(item, first, second)
+        if item.t == "multichoice" then
+            return table.concat(Features.NormalizeESPRarities(first), ",")
+                == table.concat(Features.NormalizeESPRarities(second), ",")
+        end
+        if item.t == "num" then
+            return tostring(first) == tostring(second)
+        end
+        return normalizeControlValue(item, first) == normalizeControlValue(item, second)
+    end
+
+    local function syncControls()
+        if not State.Running or rebuilding or syncingControls then
+            return
+        end
+        syncingControls = true
+        for id, control in pairs(controls) do
+            local item = itemDefinitions[id]
+            if item and type(control.Set) == "function" then
+                local desired = State[id]
+                local ok, current = false, nil
+                if type(control.Get) == "function" then
+                    ok, current = pcall(control.Get)
+                end
+                if not ok or not valuesEqual(item, current, desired) then
+                    -- Setter callbacks are ignored during sync. Delayed callbacks
+                    -- with the same canonical value are ignored by setValue too.
+                    pcall(control.Set, desired)
+                end
+            end
+        end
+        syncingControls = false
+    end
+
+    local function requestControlSync()
+        if syncPending or not State.Running then
+            return
+        end
+        syncPending = true
+        task.defer(function()
+            syncPending = false
+            syncControls()
+        end)
+    end
+    Features.RequestUI = requestControlSync
+
+    local function setValue(item, value)
+        if not State.Running or rebuilding or syncingControls then
+            return
+        end
+        local importingConfig = Library.Loading == true or Library.AutoLoading == true
+        if importingConfig and not Features.NativeConfigImport then
+            -- Restore manual values before applying the native config, regardless
+            -- of the order in which the library imports feature flags.
+            Features.EndKaitun()
+            Features.NativeConfigImport = true
+            State.ConfigLoading = true
+        end
+        value = normalizeControlValue(item, value)
+        if value == nil then
+            return
+        end
+        -- Equality MUST be checked before the Kaitun lock: constructor/setter
+        -- callbacks are not user changes and must never trigger a rebuild loop.
+        if valuesEqual(item, State[item.id], value) then
+            return
+        end
+        if Features.KaitunSnapshot and Features.KaitunSnapshot[item.id] ~= nil then
+            notify("Kaitun", "This control is managed by Kaitun. Turn Kaitun off to edit it.", "warning")
+            requestControlSync()
+            return
+        end
+        if
+            item.id == "AutoFrostRoll"
+            and value
+            and not importingConfig
+            and not Features.FrostSelectedPet()
+        then
+            notify("Frost Machine", "Choose an owned pet from the inventory first.", "warning")
+            requestControlSync()
+            return
+        end
+        if item.id == "FrostPetId" and not importingConfig then
+            -- Changing a pet is a selection, never approval to spend on it.
+            State.AutoFrostRoll = false
+            requestControlSync()
+        end
+        State[item.id] = value
+        if item.id == "AutoKaitun" and not importingConfig then
+            Features.UpdateKaitun()
+            requestControlSync()
+        end
+        if item.id == "ESPAnimals" and not value then
+            Features.ClearESP()
+        end
+        if item.id == "SilentSnipe" then
+            State.onLine = false
+            State.miss = 0
+            State.mode = 1
+            if value then
+                task.defer(function()
+                    if State.Running and State.SilentSnipe then
+                        exitScope()
+                    end
+                end)
+            end
+        end
+        if importingConfig then
+            return
+        end
+        if item.t == "toggle" then
+            report(item.name, value and "enabled" or "disabled", "info")
+            if
+                (item.id == "AutoSnipe" or item.id == "AutoTrain")
+                and State.AutoSnipe
+                and State.AutoTrain
+                and not State.AutoCycle
+            then
+                report("Heads up", "use Training + Snipe Cycle to do both", "warning")
+            end
+        else
+            local displayValue = type(value) == "table"
+                    and (#value > 0 and table.concat(value, ", ") or "None")
+                or tostring(value)
+            if item.id == "FrostPetId" then
+                local pet = Features.FrostSelectedPet()
+                displayValue = pet and tostring(pet.Animal or pet.Name or "Pet")
+                    or "None / waiting for inventory"
+            end
+            report(item.name, "set to " .. displayValue, "info")
+        end
+    end
+
+    local function buildFrostInventory(section, item, tabFrame)
+        local ui = {
+            tabFrame = tabFrame,
+            labels = {},
+            ids = {},
+            pets = {},
+            petsById = {},
+            selectedId = "",
+            busy = false,
+            tokenById = {},
+            nextToken = 0,
         }
-        ,
-        Cooldown=1,
-        Trim=true,
-        MaxLength=512,
-        ShowProviderName=true,
-        Messages= {
-            Empty="Enter your key to continue.",
-            Invalid="That key is not valid.",
-            ApiError="Could not reach the verification service.",
-            Timeout="The request timed out. Try again.",
-            NotConfigured="Verification is not configured.",
-            NoMethod="No authentication method is enabled.",
-            ProviderMissing="This provider has no link configured.",
-            Copied="Link copied. Finish the steps, then paste your key here.",
-            ClipboardFailed="Clipboard is not available. Copy the link manually.",
-            DeviceUnavailable="A device identifier is required but unavailable.",
-            KeyReceived="Key received. Press Verify to check it.",
-            Busy="Please wait for the current request.",
-            Cooldown="Please wait a moment before trying again."
+        local selector
+        selector = section:AddDropdown({
+            Name = "Choose Frost Pet",
+            Description = "Owned inventory pets, sorted by income. Search by name or mutation. No ID entry required.",
+            Search = true,
+            Options = {},
+            Empty = "Waiting for inventory / no pets owned",
+            Callback = function(value)
+                if ui.busy or rebuilding or syncingControls or not State.Running then
+                    return
+                end
+                local label = type(value) == "table" and value[1] or value
+                if type(label) ~= "string" or not ui.ids[label] then
+                    return
+                end
+                -- Ignore callbacks queued before a refresh or another selection.
+                local current = selector and selector.Get()
+                current = type(current) == "table" and current[1] or current
+                if current ~= label then
+                    return
+                end
+                -- Native Set schedules callbacks too: a programmatic refresh is
+                -- not a new selection and must not schedule another refresh.
+                if tostring(State.FrostPetId or "") == ui.ids[label] then
+                    return
+                end
+                setValue(item, ui.ids[label])
+                ui.Refresh(true)
+            end,
+        })
+        ui.selector = selector
+        ui.summary = section:AddLabel({
+            Text = "Inventory is loading. Select a pet to preview it; selection does not spend shards.",
+        })
+        ui.preview = section:AddMedia({
+            Name = "SelectedFrostPet",
+            Shape = "square",
+            Width = 160,
+            Fit = "contain",
+            Caption = "Selected pet",
+            Image = "",
+        })
+        ui.preview:SetVisible(false)
+        function ui.Render(force)
+            if ui.busy or not State.Running then
+                return
+            end
+            -- Leave inactive tabs alone; rebuild once when the event tab is opened.
+            if not force and ui.tabFrame and ui.tabFrame.Visible == false then
+                return
+            end
+            local key = tostring(Features.FrostInventoryVersion or 0)
+                .. ":"
+                .. tostring(State.FrostPetId)
+                .. ":"
+                .. tostring(Modules.Icons)
+                .. ":"
+                .. tostring(Modules.FrostConfig)
+                .. ":"
+                .. tostring(State.AutoFrostRoll)
+            if not force and ui.lastKey == key then
+                return
+            end
+            ui.busy = true
+            local dataVersion = Features.FrostInventoryVersion or 0
+            local optionsChanged = false
+            if ui.lastDataVersion ~= dataVersion then
+                ui.pets = Features.FrostInventoryPets()
+                ui.labels, ui.ids, ui.petsById = {}, {}, {}
+                local options = {}
+                for _, pet in ipairs(ui.pets) do
+                    local id = tostring(pet.Id)
+                    if not ui.tokenById[id] then
+                        ui.nextToken = ui.nextToken + 1
+                        ui.tokenById[id] = ui.nextToken
+                    end
+                    ui.petsById[id] = pet
+                    local label = Features.FrostInventoryLabel(pet, ui.tokenById[id])
+                    ui.labels[id], ui.ids[label] = label, id
+                    options[#options + 1] = label
+                end
+                optionsChanged = not ui.options or #options ~= #ui.options
+                if not optionsChanged then
+                    for index, label in ipairs(options) do
+                        if label ~= ui.options[index] then
+                            optionsChanged = true
+                            break
+                        end
+                    end
+                end
+                ui.options = options
+                ui.lastDataVersion = dataVersion
+            end
+            local selected = tostring(State.FrostPetId or "")
+            if State.FrostInventoryReady and selected ~= "" and not ui.labels[selected] then
+                -- A sold/removed pet must not silently become another pet.
+                State.FrostPetId = ""
+                State.AutoFrostRoll = false
+                selected = ""
+                Features.FrostLastAction =
+                    "Selected pet is no longer owned. Auto roll stopped; select another pet."
+                if Features.RequestUI then
+                    Features.RequestUI()
+                end
+            end
+            if State.FrostInventoryReady and selected == "" then
+                State.AutoFrostRoll = false
+            end
+            ui.selectedId = selected
+            if optionsChanged then
+                selector.Refresh(ui.options, true)
+            end
+            local currentSelection = selector.Get()
+            local currentLabel = type(currentSelection) == "table" and currentSelection[1] or currentSelection
+            if ui.labels[selected] then
+                if currentLabel ~= ui.labels[selected] then
+                    selector.Set({ ui.labels[selected] })
+                end
+            elseif currentLabel ~= nil then
+                selector.Clear()
+            end
+            ui.summary.Set(
+                ui.labels[selected]
+                        and ("Selected: " .. ui.labels[selected] .. "\nRolling may replace this pet's current mutation. Review the shard cost first.")
+                    or (
+                        selected ~= "" and "Restoring saved pet selection; waiting for inventory."
+                        or "No pet selected. Choose from the dropdown to see its picture. Selection does not spend shards."
+                    )
+            )
+            local pet = ui.petsById[selected]
+            ui.previewPetId = pet and selected or nil
+            ui.preview:SetVisible(pet ~= nil)
+            if pet then
+                local image, offset, size = Features.FrostInventorySprite(pet)
+                local imageKey = tostring(image) .. ":" .. tostring(pet.Animal or pet.Name)
+                if ui.imageKey ~= imageKey then
+                    ui.preview:SetImage(image or "")
+                    ui.preview.Image.ImageRectOffset = offset or Vector2.new(0, 0)
+                    ui.preview.Image.ImageRectSize = size or Vector2.new(0, 0)
+                    ui.imageKey = imageKey
+                end
+                local animal = tostring(pet.Animal or pet.Name or "Animal")
+                ui.preview:SetCaption(
+                    image and (animal .. " | " .. tostring(pet.Mutation or "None"))
+                        or (animal .. " | Image unavailable")
+                )
+                ui.summary.Set(
+                    "Selected: "
+                        .. ui.labels[selected]
+                        .. " | "
+                        .. Features.FrostInventoryEligibility(pet)
+                        .. "\nPicture uses the game's base creature sprite. Rolling may replace this pet's current mutation."
+                )
+            else
+                -- Hide/clear the old preview; never show another pet as fallback.
+                if ui.imageKey ~= nil then
+                    ui.preview:SetImage("")
+                    ui.preview.Image.ImageRectOffset = Vector2.new(0, 0)
+                    ui.preview.Image.ImageRectSize = Vector2.new(0, 0)
+                    ui.imageKey = nil
+                end
+                ui.preview:SetCaption("No pet selected")
+            end
+            ui.lastKey = key
+            ui.busy = false
+        end
+        function ui.Refresh(force)
+            local ok, err = pcall(ui.Render, force)
+            if not ok then
+                ui.busy = false
+                ui.lastKey = nil
+                State.LastInventoryError = tostring(err)
+            end
+        end
+        section:AddButton({
+            Name = "Clear Frost Pet Selection",
+            Callback = function()
+                setValue(item, "")
+                ui.Refresh(true)
+            end,
+        })
+        section:AddButton({
+            Name = "Refresh Pet Inventory",
+            Callback = function()
+                Features.FrostInventoryVersion = (Features.FrostInventoryVersion or 0) + 1
+                ui.Refresh(true)
+                fireRemote("EggAction", "Sync")
+            end,
+        })
+        -- Use VLHLIB's native config registry. Persist the stable ID, never a
+        -- display label, row index, list ordering, or separate custom JSON file.
+        Library.Elements["VeloriaHub.FrostPetId"] = {
+            Owner = selector,
+            Get = function()
+                return tostring(State.FrostPetId or "")
+            end,
+            Set = function(value)
+                if type(value) == "table" then
+                    value = value[1]
+                end
+                setValue(item, tostring(value or ""))
+                ui.Refresh(true)
+            end,
+            Encode = function(value)
+                return tostring(value or "")
+            end,
+            Decode = function(value)
+                return value
+            end,
         }
-        ,
-        API= {
-            Enabled=false,
-            Providers= {}
+        controls[item.id] = {
+            Get = function()
+                return ui.selectedId
+            end,
+            Set = function()
+                ui.Refresh(true)
+            end,
         }
-        ,
-        Password= {
-            Enabled=false,
-            Password="",
-            CaseSensitive=true
+        Features.RefreshFrostInventory = ui.Refresh
+        Features.FrostInventoryController = ui
+        ui.Refresh(true)
+    end
+
+    buildWindow = function()
+        if Window then
+            return
+        end -- CreateWindow is called exactly once per execution.
+        rebuilding = true
+        Library.Unloaded = false
+        controls = {}
+        State.ESPRarities = Features.NormalizeESPRarities(State.ESPRarities)
+        Features.StartupCheckpoint("09 - creating library window")
+        Window = Library:CreateWindow({
+            Title = "Snipe For Animal",
+            Description = "https://discord.gg/GrWpVXbWfj",
+            ["Tab Width"] = 160,
+            SizeUi = UDim2.fromOffset(858, 560),
+            VLHFooter = "Premium V1.1",
+            Keybind = Enum.KeyCode.F12,
+            FontMode = "Minecraft",
+        })
+        if type(Window.SetBubbleTitle) == "function" then
+            Window:SetBubbleTitle("Veloria Hub")
+        end
+        State.menuOpen = true
+        local icons = {
+            farm = "crosshair",
+            upg = "arrow-up",
+            rew = "gift",
+            sell = "dollar-sign",
+            set = "settings",
+            kaitun = "bot",
+            filter = "filter",
+            esp = "eye",
+            tools = "wrench",
+            event = "snowflake",
         }
-    }
-    ,
-    Discord= {
-        Enabled=true,
-        Text="Need Support?",
-        LinkText="Discord",
-        Color=Color3.fromRGB(88, 101, 242),
-        Icon="message-circle",
-        IconSize=14,
-        InviteURL="https://discord.gg/GrWpVXbWfj",
-        CopiedMessage="Discord invite copied to clipboard.",
-        MissingMessage="The Discord invite has not been configured."
-    }
-    ,
-    Device= {
-        UseExecutorFunction=false,
-        SendToVerifyUrl=false,
-        Notice="A device identifier is used for verification."
-    }
-    ,
-    Account= {
-        SendToVerifyUrl=false,
-        Notice="Your Roblox account is used for verification."
-    }
-    ,
-    Behavior= {
-        CloseOnSuccess=true,
-        SuccessDelay=0.9,
-        ClipboardFallback="Show",
-        Notifications=true,
-        NotificationDelay=3,
-        ReplaceExisting=true,
-        Persist= {
-            Enabled=false,
-            Name="Default",
-            Days=0,
-            AutoVerify=true
-        }
-    }
-    ,
-    Callbacks= {}
-}
-
-end;
-function oD.Trim(cR)local c3=string.gsub(tostring(cR or""), "^%s+", "")c3=string.gsub(c3, "%s+$", "")return c3 end;
-function oD.Copy(cR)local dy=setclipboard or toclipboard or Clipboard and Clipboard.set;
-if not dy then return false end;
-local aX=pcall(dy, tostring(cR))return aX end;
-function oD.Request(ed)local dg=syn and syn.request or http and http.request or request or http_request;
-if dg then local aX,
-cg=pcall(dg, ed)if not aX or type(cg)~="table"then return nil,
-"request failed"end;
-return {
-    Status=tonumber(cg.StatusCode or cg.status_code)or 0,
-    Body=type(cg.Body)=="string"and cg.Body or""
-}
-
-end;
-if string.upper(tostring(ed.Method or"GET"))=="GET"then local aX,
-di=pcall(function()return game:HttpGet(ed.Url)end)if aX and type(di)=="string"then return {
-    Status=200,
-    Body=di
-}
-
-end;
-return nil,
-"request failed"end;
-return nil,
-"http unavailable"end;
-function oD.Escape(cR, is)cR=tostring(cR or"")if is=="url"then return f:UrlEncode(cR)end;
-if is=="json"then local fC=f:JSONEncode( {
-    cR
-}
-
-)return string.sub(fC, 3, #fC-2)end;
-return string.gsub(cR, "%c", "")end;
-function oD.Fill(oE, is, mR)return string.gsub(tostring(oE), "{(%a+)}", function(a0)local a_=mR[string.lower(a0)]if a_==nil then return nil end;
-return oD.Escape(a_, is)end)end;
-function oD.Values(cF, oF)local oG=oF.Send or {}
-
-return {
-    key=cF,
-    hwid=oG.HWID and oF.HWID or"",
-    userid=oG.Account and oF.UserId~=nil and tostring(oF.UserId)or"",
-    username=oG.Account and oF.Username or"",
-    multi=tostring(oF.Policy and oF.Policy.AllowMultipleAccounts==true)
-}
-
-end;
-function oD.JsonPath(ce, dr)local bO=ce;
-for oH in string.gmatch(tostring(dr), "[^%.]+")do if type(bO)~="table"then return nil end;
-local oI=bO[oH]if oI==nil then local aO=tonumber(oH)if aO~=nil then oI=bO[aO]end end;
-bO=oI end;
-return bO end;
-function oD.MakeUrlVerifier(oJ)return function(cF, oF)if type(oJ.Url)~="string"or oJ.Url==""then return nil,
-"no url"end;
-local mR=oD.Values(cF, oF)local oK= {}
-
-if type(oJ.Headers)=="table"then for aZ,
-a_ in pairs(oJ.Headers)do oK[tostring(aZ)]=oD.Fill(a_, "header", mR)end end;
-local di=nil;
-if oJ.Body~=nil then di=oD.Fill(oJ.Body, "json", mR)end;
-local cg,
-fa=oD.Request( {
-    Url=oD.Fill(oJ.Url, "url", mR), Method=string.upper(tostring(oJ.Method or"GET")), Headers=oK, Body=di
-}
-
-)if not cg then return nil,
-fa end;
-if cg.Status==0 or cg.Status==429 or cg.Status>=500 then return nil,
-"status "..tostring(cg.Status)end;
-if cg.Status<200 or cg.Status>299 then return false,
-"rejected"end;
-if type(oJ.SuccessBody)=="string"then if string.lower(tostring(oJ.MatchMode or"contains"))=="equals"then if oD.Trim(cg.Body)~=oJ.SuccessBody then return false,
-"rejected"end elseif not string.find(cg.Body, oJ.SuccessBody, 1, true)then return false,
-"rejected"end end;
-if type(oJ.SuccessJson)=="table"then local aX,
-ce=pcall(function()return f:JSONDecode(cg.Body)end)if not aX then return nil,
-"bad json"end;
-local oL=oJ.SuccessJson.Value;
-if oL==nil then oL=true end;
-if oD.JsonPath(ce, oJ.SuccessJson.Field)~=oL then return false,
-"rejected"end end;
-return true end end;
-function oD.RunWithTimeout(oM, oN, fr)local oO=false;
-local function jY(...)if oO then return end;
-oO=true;
-fr(...)end;
-task.delay(oM, function()jY("timeout")end)task.spawn(function()local oP=table.pack(pcall(oN))if oP[1]then jY("done", table.unpack(oP, 2, oP.n))else jY("error", tostring(oP[2]))end end)end;
-function oD.HwidMode(ov)local av=string.lower(tostring(ov.HWIDMode or"disabled"))if av=="optional"then return"Optional"end;
-if av=="strict"then return"Strict"end;
-return"Disabled"end;
-function oD.Hwid(ov)local oQ=ov.Device;
-if type(oQ.Provider)=="function"then local aX,
-a_=pcall(oQ.Provider)if aX and type(a_)=="string"and a_~=""then return a_ end;
-return nil end;
-if oQ.UseExecutorFunction==true then local dy=gethwid or get_hwid;
-if dy then local aX,
-a_=pcall(dy)if aX and type(a_)=="string"and a_~=""then return a_ end end end;
-return nil end;
-function oD.BuildContext(ov, cF, is)local oR=oD.HwidMode(ov)local oF= {
-    Key=cF,
-    Mode=is,
-    Policy= {
-        AccountIndependent=ov.AccountIndependent~=false,
-        AllowMultipleAccounts=ov.AllowMultipleAccounts~=false,
-        HWIDMode=oR
-    }
-    ,
-    Send= {
-        HWID=false,
-        Account=false
-    }
-}
-
-if oR~="Disabled"then oF.HWID=oD.Hwid(ov)oF.Send.HWID=ov.Device.SendToVerifyUrl==true end;
-if oF.Policy.AccountIndependent==false and i then oF.UserId=i.UserId;
-oF.Username=i.Name;
-oF.Send.Account=ov.Account.SendToVerifyUrl==true end;
-return oF end;
-function oD.WithProvider(oF, oS)local ox= {}
-
-for aZ,
-a_ in pairs(oF)do ox[aZ]=a_ end;
-if oS then ox.Provider= {
-    Id=oS.Id,
-    Name=oS.Name,
-    Settings=oS.Settings
-}
-
-end;
-return ox end;
-function eq:CreateKeySystem(oT)local ov=oD.Merge(oD.Defaults(), oT)if type(ov.Key)=="boolean"then ov.Authentication.API.Enabled=ov.Key;
-ov.Authentication.Password.Enabled=not ov.Key;
-ov.Authentication.DefaultMode=ov.Key and"API"or"Password"end;
-if type(ov.Password)=="string"or type(ov.Password)=="table"then ov.Authentication.Password.Password=ov.Password end;
-local oU,
-oV,
-oW,
-oX=ov.Window,
-ov.Appearance,
-ov.Authentication,
-ov.Authentication.Messages;
-local oY,
-oZ,
-o_,
-p0=oW.API,
-oW.Password,
-ov.Behavior,
-ov.Discord;
-local p1=type(ov.Callbacks)=="table"and ov.Callbacks or {}
-
-local p2=type(o_.Persist)=="table"and o_.Persist or {}
-
-local p3= {}
-
-local fN,
-p4,
-p5= {}
-
-,
-{}
-
-,
-{}
-
-local fP,
-iX,
-od,
-p6,
-p7,
-p8=false,
-false,
-false,
-false,
-false,
-false;
-local p9=-100;
-local is="API"local pa=true;
-local pb=1;
-if o_.ReplaceExisting~=false and eq.ActiveKeySystem then local fx=eq.ActiveKeySystem;
-eq.ActiveKeySystem=nil;
-pcall(function()fx:Destroy(true)end)end;
-eq.ActiveKeySystem=p3;
-local function pc()return fP or iX end;
-local function fR(aN)table.insert(fN, aN)return aN end;
-local function pd(a_, aH)return typeof(a_)=="Color3"and a_ or aH end;
-local pe=pd(oV.Accent, Z.White)local pf=pd(oV.Panel, Z.White)local pg=pd(oV.Text, Z.Text)local ph=pd(oV.SubText, Z.Sub)local pi=pd(oV.Border, Z.White)local pj=pd(oV.Button, Z.White)local pk=pd(oV.ButtonText, Color3.fromRGB(14, 14, 14))local pl=pd(oV.Secondary, Z.White)local pm=pd(oV.Input, Z.Field)local pn=pd(oV.InputText, Z.Text)local po=typeof(oV.Font)=="EnumItem"and oV.Font or Enum.Font.Gotham;
-local pp=typeof(oV.FontBold)=="EnumItem"and oV.FontBold or Enum.Font.GothamBold;
-local pq=math.clamp(tonumber(oV.IconSize)or 16, 10, 32)local pr=string.lower(tostring(oV.IconAlign or"left"))=="right"local ps=oV.Animations~=false and oV.ReducedMotion~=true;
-local pt=math.clamp((tonumber(oV.AnimationTime)or 0.2)/0.2, 0.25, 5)local pu=math.clamp(tonumber(oU.Padding)or 14, 6, 32)local function pv(kB, aa, a1, ab, nB)if not kB or not kB.Parent then return nil end;
-if ps then return _:Tween(kB, (aa or 0.2)*pt, a1, ab, nB)end;
-for aZ,
-a_ in pairs(a1)do kB[aZ]=a_ end;
-return nil end;
-local function jU(a0, ...)local dy=p1[a0]if type(dy)~="function"then return end;
-local aW=table.pack(...)task.spawn(function()local aX, fa=pcall(dy, table.unpack(aW, 1, aW.n))if not aX then warn("[Veloria Hub KeySystem] callback "..a0 .." failed: "..tostring(fa))end end)end;
-local function pw(cK, cR)if o_.Notifications==false or not cR or cR==""then return end;
-eq:SetNotification( {
-    Type=cK, Content=tostring(cR), Delay=tonumber(o_.NotificationDelay)or 3
-}
-
-)end;
-local px=type(oY)=="table"and oY.Enabled==true;
-local py=type(oZ)=="table"and oZ.Enabled==true;
-do local oL=string.lower(tostring(oW.DefaultMode or"api"))=="password"and"Password"or"API"if oL=="Password"and py then is="Password"elseif oL=="API"and px then is="API"elseif px then is="API"elseif py then is="Password"end end;
-local pz= {}
-
-do local pA= {
-    linkvertise="Linkvertise",
-    jnkie="Jnkie"
-}
-
-local eh=type(oY)=="table"and type(oY.Providers)=="table"and oY.Providers or {}
-
-for pB,
-co in ipairs(eh)do if type(co)=="table"and co.Enabled~=false then local pC=type(co.Preset)=="string"and string.lower(co.Preset)or""local dt=tostring(co.Id or pC~=""and pC or"provider"..pB)table.insert(pz, {
-    Id=dt, Name=tostring(co.Name or pA[pC]or dt), Logo=co.Logo or co.Icon, Url=co.Url, Accent=typeof(co.Accent)=="Color3"and co.Accent or nil, ButtonText=co.ButtonText, GetKey=type(co.GetKey)=="function"and co.GetKey or nil, Verify=type(co.Verify)=="function"and co.Verify or nil, VerifyUrl=type(co.VerifyUrl)=="table"and co.VerifyUrl or nil, Settings=co.Settings, Timeout=tonumber(co.Timeout)
-}
-
-)end end end;
-local pD=_:Create("ScreenGui", {
-    Name="VLHKeySystem", ZIndexBehavior=Enum.ZIndexBehavior.Sibling, ResetOnSpawn=false, IgnoreGuiInset=true, DisplayOrder=tonumber(oU.DisplayOrder)or 150
-}
-
-, _:GetGuiParent())local pE=oU.Backdrop==false and 1 or(tonumber(oU.BackdropTransparency)or 0.5)local pF=_:Create("Frame", {
-    Active=oU.Backdrop~=false, BackgroundColor3=Z.Black, BackgroundTransparency=1, BorderSizePixel=0, Size=UDim2.new(1, 0, 1, 0), Name="Backdrop"
-}
-
-, pD)local pG=typeof(oU.Position)=="UDim2"and oU.Position or UDim2.new(0.5, 0, 0.5, 0)local pH=math.clamp(tonumber(oU.Width)or 360, 240, 640)local a6=math.clamp(tonumber(oU.CornerRadius)or 12, 0, 28)local g0=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), AutomaticSize=Enum.AutomaticSize.Y, BackgroundColor3=typeof(oV.Background)=="Color3"and oV.Background or Z.White, BackgroundTransparency=tonumber(oU.BackgroundTransparency)or 0.02, BorderSizePixel=0, ClipsDescendants=true, Position=pG, Size=UDim2.new(0, pH, 0, 0), Name="Main"
-}
-
-, pD)_:Corner(g0, a6);
-local pI=_:Create("UIScale", {
-    Scale=0.5
-}
-
-, g0)if oU.Border~=false then local ai=_:Stroke(g0, pi, tonumber(oU.BorderTransparency)or 0.25, 1.5)local pJ=_:AddGradient(ai, 0, _.GradientBorder)if ps then local aC=c:Create(pJ, TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false, 0), {
-    Rotation=360
-}
-
-)table.insert(p4, aC)aC:Play()end end;
-_:Create("UIPadding", {
-    PaddingTop=UDim.new(0, pu), PaddingBottom=UDim.new(0, pu), PaddingLeft=UDim.new(0, pu), PaddingRight=UDim.new(0, pu)
-}
-
-, g0)_:Create("UIListLayout", {
-    SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 10)
-}
-
-, g0)local function pK(a2, d0, pL, a1)local ek=_:MakeIcon(a2, d0, a1)if not ek and pL then ek=_:MakeIcon(a2, pL, a1)end;
-return ek end;
-local function pM(lk, ai, pN, pO, pP, pQ)fR(lk.MouseEnter:Connect(function()if od then return end;
-pv(lk, 0.15, {
-    BackgroundTransparency=pO
-}
-
-)if ai then pv(ai, 0.15, {
-    Transparency=pQ
-}
-
-)end end))fR(lk.MouseLeave:Connect(function()if od then return end;
-pv(lk, 0.2, {
-    BackgroundTransparency=pN
-}
-
-)if ai then pv(ai, 0.2, {
-    Transparency=pP
-}
-
-)end end))end;
-local l3=_:Create("Frame", {
-    AutomaticSize=Enum.AutomaticSize.Y, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=1, Size=UDim2.new(1, 0, 0, 0), Name="Header"
-}
-
-, g0)_:Create("UISizeConstraint", {
-    MinSize=Vector2.new(0, 36)
-}
-
-, l3)local pR=_:Create("Frame", {
-    BackgroundColor3=pf, BackgroundTransparency=0.92, BorderSizePixel=0, Size=UDim2.new(0, 34, 0, 34), Name="HeaderIcon"
-}
-
-, l3)_:Corner(pR, 9)_:Stroke(pR, pi, 0.85, 1)pK(pR, ov.Icon, "key", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 18, 0, 18), Color=pe, Name="Icon"
-}
-
-)local pS=_:Create("Frame", {
-    AutomaticSize=Enum.AutomaticSize.Y, BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 44, 0, 0), Size=UDim2.new(1, -78, 0, 0), Name="HeaderText"
-}
-
-, l3)_:Create("UIListLayout", {
-    SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 2)
-}
-
-, pS)local jm=_:Label(pS, {
-    Font=pp, Text=tostring(ov.Title), TextColor3=pg, TextSize=14, TextWrapped=true, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 17), LayoutOrder=1, Name="Title"
-}
-
-)local pT=_:Label(pS, {
-    Font=po, Text=tostring(ov.Description or""), TextColor3=ph, TextSize=11, TextWrapped=true, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 14), LayoutOrder=2, Visible=tostring(ov.Description or"")~="", Name="Description"
-}
-
-)local jn;
-if oU.CloseButton~=false then jn=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AnchorPoint=Vector2.new(1, 0), BackgroundColor3=Z.Red, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(1, 0, 0, 0), Size=UDim2.new(0, 26, 0, 26), Name="Close"
-}
-
-, l3)_:Corner(jn, 7)pK(jn, "x", nil, {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 14, 0, 14), Color=Z.White, Name="CloseIcon"
-}
-
-)fR(jn.MouseEnter:Connect(function()pv(jn, 0.15, {
-    BackgroundColor3=Z.RedHover
-}
-
-)end))fR(jn.MouseLeave:Connect(function()pv(jn, 0.2, {
-    BackgroundColor3=Z.Red
-}
-
-)end))end;
-local m5=_:Create("Frame", {
-    BackgroundColor3=pm, BorderSizePixel=0, LayoutOrder=3, Size=UDim2.new(1, 0, 0, 38), Name="InputFrame"
-}
-
-, g0)_:Corner(m5, 8)local m6=_:Stroke(m5, pi, 0.85, 1)local pU= {}
-
-for a0,
-g8 in pairs( {
-    API="key", Password="lock"
-}
-
-)do pU[a0]=pK(m5, g8, "key", {
-    AnchorPoint=Vector2.new(0, 0.5), Position=UDim2.new(0, 11, 0.5, 0), Size=UDim2.new(0, 16, 0, 16), Color=ph, Name="InputIcon"..a0
-}
-
-)end;
-local m7=_:Create("TextBox", {
-    BackgroundTransparency=1, BorderSizePixel=0, ClearTextOnFocus=false, Font=po, Text="", PlaceholderText="", PlaceholderColor3=ph, TextColor3=pn, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, Position=UDim2.new(0, 36, 0, 0), Size=UDim2.new(1, -46, 1, 0), ClipsDescendants=true, Name="InputBox"
-}
-
-, m5)local pV=_:Create("Frame", {
-    AutomaticSize=Enum.AutomaticSize.Y, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=4, Size=UDim2.new(1, 0, 0, 18), Name="Status"
-}
-
-, g0)_:Create("UISizeConstraint", {
-    MinSize=Vector2.new(0, 18)
-}
-
-, pV)local pW=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(0, 14, 0, 14), Name="StatusSlot"
-}
-
-, pV)local pX=_:Label(pV, {
-    Font=po, Text="", TextColor3=ph, TextSize=11, TextWrapped=true, AutomaticSize=Enum.AutomaticSize.Y, Position=UDim2.new(0, 20, 0, 1), Size=UDim2.new(1, -20, 0, 14), Name="StatusText"
-}
-
-)local pY= {
-    loading= {
-        "loader",
-        ph
-    }
-    ,
-    success= {
-        "check-circle",
-        pd(oV.Success, Z.White)
-    }
-    ,
-    error= {
-        "x-circle",
-        pd(oV.Error, Z.Red)
-    }
-    ,
-    warning= {
-        "alert-triangle",
-        pd(oV.Warning, Z.AccentSoft)
-    }
-    ,
-    info= {
-        "info",
-        pd(oV.Info, Z.AccentSoft)
-    }
-}
-
-local pZ= {}
-
-for cK,
-p_ in pairs(pY)do local ek=pK(pW, p_[1], "info", {
-    Size=UDim2.new(0, 14, 0, 14), Color=p_[2], Name="Status"..cK
-}
-
-)if ek then ek.Instance.Visible=false;
-ek.Instance.AnchorPoint=Vector2.new(0.5, 0.5)ek.Instance.Position=UDim2.new(0.5, 0, 0.5, 0)pZ[cK]=ek end end;
-local q0=_:Create("TextBox", {
-    BackgroundColor3=pm, BorderSizePixel=0, ClearTextOnFocus=false, Font=po, Text="", PlaceholderText="", TextColor3=pn, TextSize=11, TextXAlignment=Enum.TextXAlignment.Left, ClipsDescendants=true, LayoutOrder=5, Size=UDim2.new(1, 0, 0, 28), Visible=false, Name="LinkBox"
-}
-
-, g0)_:Corner(q0, 7)_:Stroke(q0, pi, 0.85, 1)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 9), PaddingRight=UDim.new(0, 9)
-}
-
-, q0)local function q1(lk, q2, pL, cR, q3, q4)local q5=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), AutomaticSize=Enum.AutomaticSize.XY, BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 0, 0, 0), Name="Content"
-}
-
-, lk)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, HorizontalAlignment=Enum.HorizontalAlignment.Center, VerticalAlignment=Enum.VerticalAlignment.Center, SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 7)
-}
-
-, q5)local ec=_:Label(q5, {
-    Font=pp, Text=cR, TextColor3=q4, TextSize=12, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 0, 16), LayoutOrder=pr and 1 or 2, Name="Text"
-}
-
-)local fK=nil;
-if q2 then fK=pK(q5, q2, pL, {
-    Size=UDim2.new(0, pq, 0, pq), Color=q3, LayoutOrder=pr and 2 or 1, Name="Icon"
-}
-
-)end;
-return q5,
-ec,
-fK end;
-local q6=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=pj, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=6, Size=UDim2.new(1, 0, 0, 36), Name="Verify"
-}
-
-, g0)_:Corner(q6, 8)if pj==Z.White then _:AddGradient(q6, 90)end;
-local q7,
-q8,
-q9=q1(q6, "shield-check", "check", tostring(oW.VerifyText), pk, pk)local qa=pK(q7, "loader", "info", {
-    Size=UDim2.new(0, pq, 0, pq), Color=pk, LayoutOrder=pr and 2 or 1, Name="Spinner"
-}
-
-)if qa then qa.Instance.Visible=false end;
-local qb=_:Create("Frame", {
-    AutomaticSize=Enum.AutomaticSize.Y, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=7, Size=UDim2.new(1, 0, 0, 0), Name="GetKeyBox"
-}
-
-, g0)_:Create("UIListLayout", {
-    SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 6)
-}
-
-, qb)local qc= {}
-
-local qd=0;
-for pB,
-co in ipairs(pz)do local oa=co.GetKey~=nil or type(co.Url)=="string"and co.Url~=""local eN=co.Accent or pe;
-local c5=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, BackgroundColor3=pl, BackgroundTransparency=oa and 0.92 or 0.96, BorderSizePixel=0, ClipsDescendants=true, LayoutOrder=pB, Size=UDim2.new(1, 0, 0, 34), Name="GetKey_"..co.Id
-}
-
-, qb)_:Corner(c5, 8)local qe=_:Stroke(c5, co.Accent or pi, co.Accent and 0.55 or 0.8, 1)local cR=co.ButtonText;
-if not cR then cR=tostring(oW.GetKeyText)if#pz>1 and oW.ShowProviderName~=false then cR=cR.." - "..co.Name end end;
-local I,
-qf,
-qg=q1(c5, co.Logo or"link", "link", tostring(cR), eN, oa and pg or ph)pM(c5, qe, oa and 0.92 or 0.96, 0.86, co.Accent and 0.55 or 0.8, co.Accent and 0.2 or 0.5)qc[pB]= {
-    Button=c5,
-    Provider=co,
-    Ready=oa
-}
-
-qd=qd+1 end;
-local oR=oD.HwidMode(ov)local qh= {}
-
-if oR~="Disabled"and ov.Device.Notice and ov.Device.Notice~=""then table.insert(qh, tostring(ov.Device.Notice))end;
-if ov.AccountIndependent==false and ov.Account.Notice and ov.Account.Notice~=""then table.insert(qh, tostring(ov.Account.Notice))end;
-local qi=_:Label(g0, {
-    Font=po, Text=table.concat(qh, " "), TextColor3=ph, TextSize=10, TextWrapped=true, AutomaticSize=Enum.AutomaticSize.Y, Size=UDim2.new(1, 0, 0, 12), LayoutOrder=8, Visible=#qh>0, TextXAlignment=Enum.TextXAlignment.Center, Name="Notice"
-}
-
-)local qj=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=9, Size=UDim2.new(1, 0, 0, 22), Visible=p0.Enabled~=false, Name="Discord"
-}
-
-, g0)local qk=pd(p0.Color, Color3.fromRGB(88, 101, 242))local ql=nil;
-do local q5=_:Create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), AutomaticSize=Enum.AutomaticSize.XY, BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0.5, 0, 0.5, 0), Size=UDim2.new(0, 0, 0, 0), Name="Content"
-}
-
-, qj)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, HorizontalAlignment=Enum.HorizontalAlignment.Center, VerticalAlignment=Enum.VerticalAlignment.Center, SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 5)
-}
-
-, q5)_:Label(q5, {
-    Font=po, Text=tostring(p0.Text or""), TextColor3=ph, TextSize=11, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 0, 18), LayoutOrder=1, Visible=tostring(p0.Text or"")~="", Name="SupportText"
-}
-
-)ql=_:Create("TextButton", {
-    Text="", AutoButtonColor=false, AutomaticSize=Enum.AutomaticSize.X, BackgroundTransparency=1, BorderSizePixel=0, LayoutOrder=2, Size=UDim2.new(0, 0, 0, 22), Name="DiscordButton"
-}
-
-, q5)_:Create("UIListLayout", {
-    FillDirection=Enum.FillDirection.Horizontal, VerticalAlignment=Enum.VerticalAlignment.Center, SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0, 4)
-}
-
-, ql)local qm=math.clamp(tonumber(p0.IconSize)or 14, 8, 24)if p0.Icon~=false then pK(ql, p0.Icon or"message-circle", "message-circle", {
-    Size=UDim2.new(0, qm, 0, qm), Color=qk, LayoutOrder=1, Name="DiscordIcon"
-}
-
-)end;
-local qn=_:Label(ql, {
-    Font=pp, Text=tostring(p0.LinkText or"Discord"), TextColor3=qk, TextSize=11, AutomaticSize=Enum.AutomaticSize.X, Size=UDim2.new(0, 0, 0, 18), LayoutOrder=2, Name="DiscordText"
-}
-
-)local qo=qk:Lerp(Z.White, 0.3)fR(ql.MouseEnter:Connect(function()pv(qn, 0.12, {
-    TextColor3=qo
-}
-
-)end))fR(ql.MouseLeave:Connect(function()pv(qn, 0.18, {
-    TextColor3=qk
-}
-
-)end))fR(ql.MouseButton1Down:Connect(function()pv(qn, 0.08, {
-    TextTransparency=0.5
-}
-
-)end))fR(ql.MouseButton1Up:Connect(function()pv(qn, 0.15, {
-    TextTransparency=0
-}
-
-)end))end;
-local function qp(kB, h3)if not kB then return end;
-local bO=p5[kB]if h3 then if bO or not ps then return end;
-kB.Rotation=0;
-local aC=c:Create(kB, TweenInfo.new(0.9, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false, 0), {
-    Rotation=360
-}
-
-)p5[kB]=aC;
-aC:Play()elseif bO then bO:Cancel()p5[kB]=nil;
-kB.Rotation=0 end end;
-local function qq(cK, cR)if fP then return end;
-local p_=pY[cK]for aZ,
-ek in pairs(pZ)do ek.Instance.Visible=aZ==cK;
-if aZ~="loading"then qp(ek.Instance, false)end end;
-if pZ.loading then qp(pZ.loading.Instance, cK=="loading")end;
-pX.Text=tostring(cR or"")pX.TextColor3=p_ and p_[2]or ph;
-pX.TextTransparency=1;
-pv(pX, 0.18, {
-    TextTransparency=0
-}
-
-)end;
-local function qr(h3, qs)od=h3;
-if fP then return end;
-m7.TextEditable=not h3;
-if qs then q8.Text=h3 and tostring(oW.LoadingText)or tostring(oW.VerifyText)if q9 then q9.Instance.Visible=not h3 end;
-if qa then qa.Instance.Visible=h3;
-qp(qa.Instance, h3)end end;
-pv(q6, 0.15, {
-    BackgroundTransparency=h3 and 0.4 or 0
-}
-
-)for I,
-hk in ipairs(qc)do pv(hk.Button, 0.15, {
-    BackgroundTransparency=(h3 or not hk.Ready)and 0.96 or 0.92
-}
-
-)end end;
-local function qt()return"VeloriaHub/KeySystem/"..f4(tostring(p2.Name or"Default"))..".json"end;
-local function qu(cF)if p2.Enabled~=true or not f0()then return end;
-pcall(function()if makefolder and isfolder then if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
-if not isfolder("VeloriaHub/KeySystem")then makefolder("VeloriaHub/KeySystem")end end;
-writefile(qt(), f:JSONEncode( {
-    Key=cF, Mode=is, Time=os.time()
-}
-
-))end)end;
-local function qv()if not f0()then return end;
-pcall(function()if isfile(qt())and delfile then delfile(qt())end end)end;
-local function qw()if p2.Enabled~=true or not f0()then return nil end;
-local aX,
-ce=pcall(function()if not isfile(qt())then return nil end;
-return f:JSONDecode(readfile(qt()))end)if not aX or type(ce)~="table"or type(ce.Key)~="string"or ce.Key==""then return nil end;
-local qx=tonumber(p2.Days)or 0;
-if qx>0 and os.time()-(tonumber(ce.Time)or 0)>qx*86400 then return nil end;
-return ce end;
-local function qy(qz, cR, cF, qA)p9=os.clock()if p8 then p8=false;
-qv()end;
-qr(false, true)qq("error", cR)pw("error", cR)if qA then jU("OnKeyRejected", cF, qz)end;
-jU("OnFailure", cR, qz)end;
-local function qB(cF, oj)if p6 then return end;
-p6=true;
-p8=false;
-qr(false, true)local cR=tostring(oW.SuccessText or"Key verified.")qq("success", cR)pw("success", cR)qu(cF)jU("OnKeyAccepted", cF, oj)task.delay(tonumber(o_.SuccessDelay)or 0.9, function()if p7 then return end;
-p7=true;
-jU("OnSuccess", cF, oj)if o_.CloseOnSuccess~=false and not fP then p3:Destroy()end end)end;
-local qC=math.clamp(tonumber(oW.Timeout)or 10, 2, 60)local qD=type(oW.Retry)=="table"and oW.Retry or {}
-
-local qE=math.clamp(math.floor(tonumber(qD.Attempts)or 0), 0, 5)local qF=math.clamp(tonumber(qD.Delay)or 1.5, 0.2, 15)local qG=math.clamp(tonumber(oW.Cooldown)or 1, 0, 30)local function qH(cF)local dH=oZ.Password;
-local eh= {}
-
-if type(dH)=="string"then if dH~=""then table.insert(eh, dH)end elseif type(dH)=="table"then for I,
-a_ in ipairs(dH)do if type(a_)=="string"and a_~=""then table.insert(eh, a_)end end end;
-if#eh==0 then qy("not_configured", oX.NotConfigured, cF)return end;
-local qI=oZ.CaseSensitive~=false;
-local qJ=qI and cF or string.lower(cF)for I,
-a_ in ipairs(eh)do if(qI and a_ or string.lower(a_))==qJ then qB(cF, {
-    Mode="Password"
-}
-
-)return end end;
-qy("invalid", oX.Invalid, cF, true)end;
-local function qK()local eh= {}
-
-if type(oY.Verify)=="function"then table.insert(eh, {
-    Fn=oY.Verify, Timeout=qC
-}
-
-)end;
-if type(oY.VerifyUrl)=="table"then table.insert(eh, {
-    Fn=oD.MakeUrlVerifier(oY.VerifyUrl), Timeout=qC
-}
-
-)end;
-for I,
-co in ipairs(pz)do if co.Verify then table.insert(eh, {
-    Fn=co.Verify, Provider=co, Timeout=co.Timeout or qC
-}
-
-)end;
-if co.VerifyUrl then table.insert(eh, {
-    Fn=oD.MakeUrlVerifier(co.VerifyUrl), Provider=co, Timeout=co.Timeout or qC
-}
-
-)end end;
-return eh end;
-local function qL(cF)local qM=qK()if#qM==0 then qy("not_configured", oX.NotConfigured, cF)return end;
-local oF=oD.BuildContext(ov, cF, "API")if oF.Policy.HWIDMode=="Strict"and not oF.HWID then qy("device_unavailable", oX.DeviceUnavailable, cF)return end;
-local pB=1;
-local qN,
-qO=false,
-"api_error"local qP;
-local function qQ()pB=pB+1;
-qP()end;
-qP=function()if pc()then return end;
-local hk=qM[pB]if not hk then if qN then if qO=="timeout"then qy("timeout", oX.Timeout, cF)else qy("api_error", oX.ApiError, cF)end else qy("invalid", oX.Invalid, cF, true)end;
-return end;
-local qR=0;
-local function qS()qR=qR+1;
-local qT=oD.WithProvider(oF, hk.Provider)oD.RunWithTimeout(hk.Timeout, function()return hk.Fn(cF, qT)end, function(qU, aX)if pc()then return end;
-if qU=="done"and aX==true then qB(cF, {
-    Mode="API", Provider=hk.Provider and hk.Provider.Id or nil
-}
-
-)return end;
-if qU=="done"and aX==false then qQ()return end;
-qN=true;
-qO=qU=="timeout"and"timeout"or"api_error"if qR<=qE then task.delay(qF, function()if not pc()then qS()end end)else qQ()end end)end;
-qS()end;
-qP()end;
-local function qV(dH)if pc()or p6 then return end;
-if od then qq("warning", oX.Busy)return end;
-if os.clock()-p9<qG then qq("warning", oX.Cooldown)return end;
-if not px and not py then qy("no_method", oX.NoMethod, "")return end;
-local cF=tostring(dH or"")if oW.Trim~=false then cF=oD.Trim(cF)end;
-if cF==""then qq("warning", oX.Empty)pw("warning", oX.Empty)jU("OnFailure", oX.Empty, "empty")return end;
-if#cF>(tonumber(oW.MaxLength)or 512)then qy("invalid", oX.Invalid, cF, true)return end;
-qr(true, true)qq("loading", oW.LoadingText)local aX,
-fa=pcall(function()if is=="Password"then qH(cF)else qL(cF)end end)if not aX then warn("[Veloria Hub KeySystem] verification error: "..tostring(fa))qy("api_error", oX.ApiError, cF)end end;
-local function qW(df)if oD.Copy(df)then qq("info", oX.Copied)pw("success", oX.Copied)return true end;
-local pL=string.lower(tostring(o_.ClipboardFallback or"show"))if pL=="show"then q0.Text=df;
-q0.Visible=true end;
-local cR=tostring(oX.ClipboardFailed)if pL=="notify"then cR=cR.." "..df end;
-qq("warning", cR)pw("warning", cR)return false end;
-local function qX(co)if pc()or p6 then return false end;
-if od then qq("warning", oX.Busy)return false end;
-local qY=type(co.Url)=="string"and co.Url~=""if not co.GetKey and not qY then qq("warning", oX.ProviderMissing)pw("warning", oX.ProviderMissing)jU("OnFailure", oX.ProviderMissing, "not_configured")return false end;
-qr(true, false)qq("loading", oW.GetKeyLoadingText)q0.Visible=false;
-local function eg(b8)if pc()then return end;
-qr(false, false)local df,
-qZ=nil,
-nil;
-if type(b8)=="string"then df=b8 elseif type(b8)=="table"then df=b8.Url;
-qZ=b8.Key end;
-if type(df)=="string"and not string.match(df, "^https?://")then df=nil end;
-if type(qZ)=="string"and qZ~=""then m7.Text=qZ;
-qq("info", oX.KeyReceived)pw("info", oX.KeyReceived)end;
-if df then qW(df)end;
-if not df and not(type(qZ)=="string"and qZ~="")then qy("api_error", oX.ApiError, "")return end;
-jU("OnGetKey", co.Id, df)end;
-if not co.GetKey then eg(co.Url)return true end;
-local oF=oD.WithProvider(oD.BuildContext(ov, "", "API"), co)local qR=0;
-local function qS()qR=qR+1;
-oD.RunWithTimeout(co.Timeout or qC, function()return co.GetKey(oF)end, function(qU, b8)if pc()then return end;
-if qU=="done"and b8~=nil then eg(b8)return end;
-if qR<=qE then task.delay(qF, function()if not pc()then qS()end end)elseif qU=="timeout"then qy("timeout", oX.Timeout, "")else qy("api_error", oX.ApiError, "")end end)end;
-qS()return true end;
-local function q_(r0)r0=string.lower(tostring(r0))=="password"and"Password"or"API"if r0=="Password"and not py then return false end;
-if r0=="API"and not px then return false end;
-is=r0;
-for a0,
-ek in pairs(pU)do ek.Instance.Visible=a0==is end;
-m7.PlaceholderText=tostring(is=="Password"and oW.PasswordPlaceholder or oW.Placeholder)qb.Visible=is=="API"and qd>0;
-q0.Visible=false;
-if not od and not p6 then qq("idle", "")end;
-return true end;
-local function r1()if pc()then return end;
-local r2=string.lower(tostring(oU.CloseBehavior or"destroy"))jU("OnClose")if r2=="hide"then p3:Hide()elseif r2~="callback"then p3:Destroy()end end;
-local function r3()if fP then return end;
-local fY,
-ax,
-bO=pD.AbsoluteSize,
-g0.AbsoluteSize,
-pI.Scale;
-if fY.X<=0 or fY.Y<=0 or ax.X<=0 or ax.Y<=0 or bO<=0 then return end;
-local r4,
-r5=ax.X/bO,
-ax.Y/bO;
-pb=math.clamp(math.min(tonumber(oU.Scale)or 1, fY.X*0.94/r4, fY.Y*0.9/r5), 0.4, 1.5)if not pa and math.abs(pb-bO)>0.004 then pI.Scale=pb end end;
-local function r6()if fP then return end;
-fP=true;
-for I,
-aN in ipairs(fN)do pcall(function()aN:Disconnect()end)end;
-for I,
-c3 in ipairs(p4)do pcall(function()c3:Cancel()end)end;
-for I,
-c3 in pairs(p5)do pcall(function()c3:Cancel()end)end;
-table.clear(p5)pcall(function()pD:Destroy()end)if eq.ActiveKeySystem==p3 then eq.ActiveKeySystem=nil end end;
-function p3:Destroy(r7)if fP or iX then return end;
-iX=true;
-if ps and r7~=true and g0.Parent then pv(pI, 0.15, {
-    Scale=pI.Scale*0.92
-}
-
-, Enum.EasingStyle.Quad, Enum.EasingDirection.In)pv(pF, 0.15, {
-    BackgroundTransparency=1
-}
-
-)task.delay(0.17*pt, r6)else r6()end end;
-function p3:Close()r1()end;
-function p3:Show()if pc()then return end;
-g0.Visible=true;
-pF.Visible=true;
-task.defer(r3)end;
-function p3:Hide()if pc()then return end;
-g0.Visible=false;
-pF.Visible=false end;
-function p3:SetTitle(cR)if not fP then jm.Text=tostring(cR)end end;
-function p3:SetDescription(cR)if fP then return end;
-pT.Text=tostring(cR or"")pT.Visible=pT.Text~=""end;
-function p3:SetStatus(cK, cR)qq(cK, cR)end;
-function p3:SetMode(r0)return q_(r0)end;
-function p3:GetMode()return is end;
-function p3:SetKey(cR)if not fP then m7.Text=tostring(cR or"")end end;
-function p3:GetInput()return fP and""or m7.Text end;
-function p3:Verify(cF)if cF~=nil and not fP then m7.Text=tostring(cF)end;
-qV(fP and""or m7.Text)end;
-function p3:RequestKey(r8)for I,
-co in ipairs(pz)do if co.Id==r8 then return qX(co)end end;
-return false end;
-function p3:IsVerified()return p6 end;
-function p3:ClearSaved()qv()end;
-function p3:IsDestroyed()return fP or iX end;
-p3.Frame=g0;
-p3.Gui=pD;
-if jn then fR(jn.Activated:Connect(function()ar(jn)r1()end))end;
-fR(q6.Activated:Connect(function()ar(q6)qV(m7.Text)end))pM(q6, nil, 0, 0.12, 0, 0)for I,
-hk in ipairs(qc)do fR(hk.Button.Activated:Connect(function()ar(hk.Button)qX(hk.Provider)end))end;
-if ql then fR(ql.Activated:Connect(function()if pc()then return end;
-local df=tostring(p0.InviteURL or"")if df==""then qq("warning", p0.MissingMessage)pw("warning", p0.MissingMessage)return end;
-if oD.Copy(df)then qq("info", p0.CopiedMessage)pw("success", p0.CopiedMessage)else local pL=string.lower(tostring(o_.ClipboardFallback or"show"))if pL=="show"then q0.Text=df;
-q0.Visible=true end;
-local cR=tostring(oX.ClipboardFailed)if pL=="notify"then cR=cR.." "..df end;
-qq("warning", cR)pw("warning", cR)end end))end;
-fR(m7.Focused:Connect(function()pv(m6, 0.15, {
-    Transparency=0.3
-}
-
-)if d.TouchEnabled then pv(g0, 0.2, {
-    Position=UDim2.new(pG.X.Scale, pG.X.Offset, 0.3, 0)
-}
-
-)end end))fR(m7.FocusLost:Connect(function(r9)pv(m6, 0.2, {
-    Transparency=0.85
-}
-
-)if d.TouchEnabled then pv(g0, 0.2, {
-    Position=pG
-}
-
-)end;
-if r9 then qV(m7.Text)end end))fR(q0.Focused:Connect(function()pcall(function()q0.SelectionStart=1;
-q0.CursorPosition=#q0.Text+1 end)end))fR(g0:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()if not pa then r3()end end))fR(pD:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()if not pa then r3()end end))if not q_(is)then m7.PlaceholderText=tostring(oW.Placeholder)if pU.Password then pU.Password.Instance.Visible=false end;
-qb.Visible=false end;
-if not px and not py then qq("warning", oX.NoMethod)end;
-task.spawn(function()task.wait()if fP then return end;
-r3()if ps then pI.Scale=pb*0.92;
-pv(pF, 0.25, {
-    BackgroundTransparency=pE
-}
-
-)local aC=pv(pI, 0.28, {
-    Scale=pb
-}
-
-, Enum.EasingStyle.Back, Enum.EasingDirection.Out)if aC then aC.Completed:Wait()end else pI.Scale=pb;
-pF.BackgroundTransparency=pE end;
-if fP then return end;
-pa=false;
-r3()local fD=qw()if fD and p2.AutoVerify~=false then local ra=fD.Mode=="Password"and"Password"or"API"if ra=="Password"and py or ra=="API"and px then q_(ra)m7.Text=fD.Key;
-p8=true;
-qV(fD.Key)end end end)return p3 end;
-return {
-    Library=eq,
-    Webhook=U
-}
+        Features.StartupCheckpoint("10 - window ready; building controls in batches")
+        local controlsBuilt = 0
+        for _, tabInfo in ipairs(tabDefinitions) do
+            Features.StartupCheckpoint("building tab: " .. tabInfo.id)
+            local tab =
+                Window:AddTab({ Name = translate(tabInfo.label), Icon = icons[tabInfo.id], Locked = false })
+            for _, sectionInfo in ipairs(tabInfo.sections) do
+                local section = tab:AddSection({ Name = translate(sectionInfo.title) })
+                for _, item in ipairs(sectionInfo.items) do
+                    controlsBuilt = controlsBuilt + 1
+                    if controlsBuilt % 4 == 0 then
+                        task.wait()
+                    end
+                    if not State.Running then
+                        return
+                    end
+                    local config = {
+                        Flag = "VeloriaHub." .. item.id,
+                        Name = translate(item.name),
+                        Description = item.desc and translate(item.desc) or nil,
+                        Default = State[item.id],
+                        Callback = function(value)
+                            setValue(item, value)
+                        end,
+                    }
+                    if item.t == "toggle" then
+                        controls[item.id] = section:AddToggle(config)
+                    elseif item.t == "slider" then
+                        config.Min, config.Max, config.Increment = item.min, item.max, 1
+                        config.Suffix = translate(item.unit or "")
+                        controls[item.id] = section:AddSlider(config)
+                    elseif item.t == "choice" then
+                        config.Options = item.options
+                        controls[item.id] = section:AddDropdown(config)
+                    elseif item.t == "multichoice" then
+                        config.Options = item.options
+                        config.Multi = true
+                        config.Default = Features.NormalizeESPRarities(State[item.id])
+                        controls[item.id] = section:AddDropdown(config)
+                    elseif item.t == "inventory" then
+                        buildFrostInventory(section, item, tab.Frame)
+                    elseif item.t == "text" then
+                        config.Placeholder = "Empty = all"
+                        controls[item.id] = section:AddInput(config)
+                    elseif item.t == "num" then
+                        local input
+                        config.Default, config.Placeholder = tostring(State[item.id]), "500, 10K, 2.5M, 1B"
+                        config.Callback = function(text)
+                            local value = parseCompactNumber(text)
+                            if not value or value < 0 or value ~= value or value == math.huge then
+                                notify(item.name, "Enter a valid number: 500, 10K, 2.5M, 1B", "warning")
+                                if input then
+                                    input.Set(tostring(State[item.id]))
+                                end
+                                return
+                            end
+                            setValue(item, value)
+                            if input then
+                                input.Set(tostring(State[item.id]))
+                            end
+                        end
+                        input = section:AddInput(config)
+                        controls[item.id] = input
+                    end
+                end
+            end
+            if tabInfo.id == "esp" then
+                local presets = tab:AddSection({ Name = "ESP Rarity Selection" })
+                presets:AddButton({
+                    Name = "Select All ESP Rarities",
+                    Callback = function()
+                        setValue(
+                            { id = "ESPRarities", name = "ESP Rarities", t = "multichoice" },
+                            Features.Tiers
+                        )
+                        requestControlSync()
+                    end,
+                })
+                presets:AddButton({
+                    Name = "Clear ESP Rarities",
+                    Callback = function()
+                        setValue({ id = "ESPRarities", name = "ESP Rarities", t = "multichoice" }, {})
+                        Features.ClearESP()
+                        requestControlSync()
+                    end,
+                })
+            end
+            if tabInfo.id == "event" then
+                local info = tab:AddSection({ Name = "Blizzard Status" })
+                eventLabel = info:AddParagraph({
+                    Title = "Blizzard / FrostWeather",
+                    Text = "Loading event information...",
+                })
+                info:AddParagraph({
+                    Title = "How it works",
+                    Text = "Shoot frost moths during Blizzard for Frost Shards. Reach Snow (stage 6) to use the Frost Machine. Milestones require 1, 3, 5, 10, 20 and 30 rolls. The supplied game config ends this event on December 19, 2026 at 13:00 UTC; the live config is authoritative. All hub users can access this tab.",
+                })
+                local actions = tab:AddSection({ Name = "Event Actions" })
+                actions:AddButton({
+                    Name = "Teleport to Frost Machine",
+                    Callback = function()
+                        local ok, text = Features.FrostMachineTeleport()
+                        notify("Blizzard", text, ok and "success" or "warning")
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Claim Next Blizzard Reward",
+                    Callback = function()
+                        local ok, text = Features.ClaimFrostReward()
+                        Features.FrostLastAction = text
+                        if not ok then
+                            notify("Blizzard Reward", text, "warning")
+                        end
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Use Best Unequipped Eligible Pet",
+                    Callback = function()
+                        local config = Modules.FrostConfig
+                        if not config or type(config.chance) ~= "function" then
+                            notify("Frost Machine", "Event modules are not ready.", "warning")
+                            return
+                        end
+                        local best
+                        for _, pet in ipairs(State.pets) do
+                            if
+                                pet.Id
+                                and not pet.Equipped
+                                and not pet.NoSell
+                                and pet.Mutation ~= config.Target
+                            then
+                                local ok, chance = pcall(config.chance, pet.Animal, pet.Mutation, false, 1)
+                                if
+                                    ok
+                                    and chance
+                                    and chance > 0
+                                    and (not best or (tonumber(pet.Cash) or 0) > (tonumber(best.Cash) or 0))
+                                then
+                                    best = pet
+                                end
+                            end
+                        end
+                        if not best then
+                            notify("Frost Machine", "No eligible unequipped pet found.", "warning")
+                            return
+                        end
+                        setValue(itemDefinitions.FrostPetId, tostring(best.Id))
+                        requestControlSync()
+                        notify(
+                            "Frost Machine",
+                            "Selected "
+                                .. tostring(best.Animal or best.Name or best.Id)
+                                .. ". Review the pet and shard cost before rolling.",
+                            "info"
+                        )
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Roll Frost Once (Spends Shards)",
+                    Callback = function()
+                        local ok, text = Features.RollFrostMutation()
+                        Features.FrostLastAction = text
+                        if not ok then
+                            notify("Frost Machine", text, "warning")
+                        end
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Refresh Blizzard Status",
+                    Callback = function()
+                        notify("Blizzard", Features.FrostStatus(), "info", 10)
+                    end,
+                })
+            end
+            if tabInfo.id == "tools" then
+                local travel = tab:AddSection({ Name = "Teleport" })
+                for _, destination in ipairs({ "My Farm", "Training Target", "Shooting Line", "Gun Shop" }) do
+                    travel:AddButton({
+                        Name = destination,
+                        Callback = function()
+                            local ok, message = Features.Teleport(destination)
+                            notify("Teleport", message, ok and "success" or "warning")
+                        end,
+                    })
+                end
+                local actions = tab:AddSection({ Name = "Actions & Diagnostics" })
+                actions:AddButton({
+                    Name = "Equip Best Now",
+                    Callback = function()
+                        equipBestPets()
+                        notify("Pets", "EquipBest request completed.", "info")
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Claim Free Chest Now",
+                    Callback = function()
+                        local ok, message = Features.ClaimChest()
+                        notify("Free Chest", message, ok and "info" or "warning")
+                    end,
+                })
+                actions:AddButton({
+                    Name = "Check Game Compatibility",
+                    Callback = function()
+                        notify("Diagnostics", Features.Diagnostics(), "info", 10)
+                    end,
+                })
+                actions:AddParagraph({
+                    Title = "Dump limitations",
+                    Text = "Catch mutation/size is not exposed on HerdView models before shooting. Mutation filtering only protects pets from selling. ESP only shows loaded animals.",
+                })
+            end
+            if tabInfo.id == "set" then
+                local session = tab:AddSection({ Name = "Session Statistics" })
+                sessionLabel =
+                    session:AddParagraph({ Title = "Session", Text = "Loading session statistics..." })
+                statusLabel = session:AddLabel({ Text = "State: " .. tostring(State.status) })
+                local interface = tab:AddSection({ Name = "Menu" })
+                interface:AddKeybind({
+                    Flag = "VeloriaHub.MenuKey",
+                    Name = "Menu Key",
+                    Default = Enum.KeyCode[State.MenuKey] or Enum.KeyCode.RightControl,
+                    Callback = function(key)
+                        if typeof(key) == "EnumItem" then
+                            State.MenuKey = key.Name
+                            report("Menu Key", key.Name, "info")
+                        end
+                    end,
+                })
+                local configSection = tab:AddSection({ Name = "Configuration" })
+                -- This builds the library's own save/load, auto-load/auto-save,
+                -- refresh, deletion and import/export UI.
+                configSection:AddConfigManager({
+                    Name = "Veloria Hub Configs",
+                    AutoLoad = true,
+                    AutoLoadDelay = 1.2,
+                })
+                local systemSection = tab:AddSection({ Name = "Script Controls" })
+                systemSection:AddButton({
+                    Name = "Save Log",
+                    Callback = function()
+                        local ok = saveLog()
+                        notify(
+                            "Log",
+                            ok and "Log saved." or "Could not save the log.",
+                            ok and "success" or "error"
+                        )
+                    end,
+                })
+                systemSection:AddButton({
+                    Name = "Stop Script",
+                    Callback = function()
+                        notify("Veloria Hub", "Script stopped.", "info")
+                        environment.SFATestStop()
+                    end,
+                })
+            end
+        end
+        rebuilding = false
+        Features.StartupCheckpoint("11 - menu controls ready")
+    end
+
+    buildWindow()
+    connectManaged(userInputService.InputBegan, function(input, processed)
+        if processed or input.UserInputType ~= Enum.UserInputType.Keyboard then
+            return
+        end
+        if userInputService:GetFocusedTextBox() then
+            return
+        end
+        -- If the selected shortcut is F12, let the native library handler do
+        -- the toggle. Handling it twice would immediately close the window.
+        if input.KeyCode == Enum.KeyCode.F12 then
+            return
+        end
+        if State.Running and Window and input.KeyCode == Enum.KeyCode[State.MenuKey] then
+            Window:Toggle()
+        end
+    end)
+
+    local frames = 0
+    connectManaged(runService.RenderStepped, function()
+        frames = frames + 1
+    end)
+    task.spawn(function()
+        local at = os.clock()
+        while State.Running do
+            task.wait(1)
+            if not State.Running then
+                break
+            end
+            if Features.NativeConfigImport and Library.Loading ~= true and Library.AutoLoading ~= true then
+                Features.NativeConfigImport = nil
+                State.ConfigLoading = false
+                Features.UpdateKaitun()
+                requestControlSync()
+            end
+            -- Library sets Unloaded when its built-in close dialog is confirmed.
+            if Library.Unloaded and not rebuilding then
+                environment.SFATestStop()
+                break
+            end
+            if Features.RefreshFrostInventory then
+                Features.RefreshFrostInventory(false)
+            end
+            if eventLabel then
+                local ok, text = pcall(Features.FrostStatus)
+                if ok then
+                    pcall(eventLabel.Set, text)
+                end
+            end
+            local elapsed = math.max(os.clock() - at, 0.001)
+            local fps = math.floor(frames / elapsed + 0.5)
+            frames, at = 0, os.clock()
+            local ping = 0
+            pcall(function()
+                ping = math.floor(localPlayer:GetNetworkPing() * 1000)
+            end)
+            local seconds = math.floor(os.clock() - sessionStartedAt)
+            if sessionLabel then
+                pcall(
+                    sessionLabel.Set,
+                    string.format(
+                        "Session: %02d:%02d | FPS: %d | Ping: %d ms\nMoney: $%s | Snipes: %d",
+                        math.floor(seconds / 60),
+                        seconds % 60,
+                        fps,
+                        ping,
+                        formatCompactNumber(getNumericAttribute("Money")),
+                        State.kills
+                    )
+                )
+            end
+            if statusLabel then
+                pcall(
+                    statusLabel.Set,
+                    translate("State: ")
+                        .. translate(State.waitText or State.status)
+                        .. " | Kaitun: "
+                        .. tostring(State.kaitunState or "Off")
+                        .. " | Library: "
+                        .. tostring(Features.LibrarySource)
+                )
+            end
+        end
+    end)
+    report("Veloria Hub", "Script Loaded, Oh Hi Bru", "success")
+    if game.PlaceId ~= EXPECTED_PLACE_ID then
+        notify("Warning", "wrong game (PlaceId)", "warning", 7)
+    end
+end)
+
+if not uiLoaded then
+    appendLog("VLHLIB UI ERROR: %s", tostring(uiLoadError))
+    State.LastError = tostring(uiLoadError)
+    environment.ADONIS_SFA_ERROR = State.LastError
+    environment.SFATestStop()
+    return
+end
+
+Features.StartupCheckpoint("12 - UI ready; loading game modules")
+Features.StartGameModules()
+Features.StartupCheckpoint("13 - starting feature workers")
+Features.StartupComplete = true
+
+connectRemoteEvent("FreeChestClaim", function(result)
+    if result == "claimed" then
+        reportAction("Free Chest", "Reward claimed successfully.")
+    elseif result == "join" and State.OnReport then
+        State.OnReport("Free Chest", "Join the community through the game Free Chest menu first.", "warning")
+    end
+end)
+task.spawn(function()
+    while State.Running do
+        local ok, err = pcall(Features.RefreshESP)
+        if not ok then
+            Features.ClearESP()
+            if not Features.ESPErrorAt or os.clock() - Features.ESPErrorAt > 30 then
+                Features.ESPErrorAt = os.clock()
+                if State.OnReport then
+                    State.OnReport("ESP", tostring(err), "error")
+                end
+            end
+        end
+        task.wait(math.max(0.25, State.ESPRefresh))
+    end
+    Features.ClearESP()
+end)
+task.spawn(function()
+    while State.Running do
+        if
+            State.AutoFreeChest
+            and not getPlayerAttribute("FreeChestClaimed")
+            and os.clock() >= (Features.NextChest or 0)
+        then
+            Features.NextChest = os.clock() + 120
+            pcall(Features.ClaimChest)
+        end
+        task.wait(2)
+    end
+end)
+
+-- 14. Startup diagnostics and background workers
+local executorName = "?"
+
+if Executor.identify then
+    local ok27, identify = pcall(Executor.identify)
+
+    if ok27 then
+        executorName = tostring(identify)
+    end
+end
+
+appendLog(
+    "test_v11 | PlaceId %s v%s | %s | %s",
+    formatInteger(game.PlaceId),
+    formatInteger(game.PlaceVersion),
+    executorName,
+    describePlayerStats()
+)
+
+local executorDiagnostics = {}
+
+for _, value61 in ipairs({
+    "writefile",
+    "readfile",
+    "isfile",
+    "makefolder",
+    "asset",
+    "request",
+    "clipboard",
+    "firesignal",
+    "getconnections",
+    "click",
+    "identity",
+}) do
+    executorDiagnostics[#executorDiagnostics + 1] = value61 .. "=" .. (Executor[value61] and "yes" or "NO")
+end
+
+appendLog(
+    "API: %s | touch=%s keyboard=%s mouse=%s",
+    table.concat(executorDiagnostics, " "),
+    tostring(userInputService.TouchEnabled),
+    tostring(userInputService.KeyboardEnabled),
+    tostring(userInputService.MouseEnabled)
+)
+
+local viewportSize5 = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+
+if viewportSize5 then
+    appendLog("Screen %.0fx%.0f", viewportSize5.X, viewportSize5.Y)
+end
+
+appendLog(
+    "Module: Eggs=%s ShotCutscene=%s Scope=%s AnimalIndex=%s",
+    tostring(Modules.Eggs ~= nil),
+    tostring(Modules.ShotCutscene ~= nil),
+    tostring(Modules.Scope ~= nil),
+    tostring(Modules.AnimalIndex ~= nil)
+)
+
+if game.PlaceId ~= EXPECTED_PLACE_ID then
+    appendLog("WRONG GAME: expected PlaceId %s", formatInteger(134649509355224))
+end
+
+fireRemote("EggAction", "Sync")
+
+pcall(function()
+    runService:BindToRenderStep("SFA_Aim", Enum.RenderPriority.Camera.Value + 2, function() end)
+end)
+
+local function startWorker(workerName, worker)
+    task.spawn(function()
+        local ok28, result20 = pcall(worker)
+
+        if not ok28 then
+            appendLog("%s ERROR: %s", workerName, tostring(result20))
+            if State.OnReport then
+                pcall(State.OnReport, workerName, tostring(result20), "error")
+            end
+        end
+    end)
+end
+
+startWorker("Herd", function()
+    local now9
+
+    while State.Running do
+        local ok29, result21 = pcall(function()
+            local watchReachEdge, want2 = getRecentWantedStage()
+            local sniping2 = State.sniping
+            local isRecentlySniping = sniping2
+
+            if sniping2 then
+                local snipeWasRecent = os.clock() - State.sniping < 2
+                local shouldKeepWatch = snipeWasRecent
+
+                if snipeWasRecent then
+                    local usesSilentMode = getSilentSnipe() ~= "scope"
+                    local canWatchRemoteHerds = usesSilentMode
+
+                    if usesSilentMode then
+                        local i8 = Modules.Herd and want2 and want2.i and not isCutsceneQuiet()
+                        canWatchRemoteHerds = i8
+                    end
+
+                    shouldKeepWatch = canWatchRemoteHerds
+                end
+
+                isRecentlySniping = shouldKeepWatch
+            end
+
+            if isRecentlySniping and not hasRenderedHerdInStage(want2) then
+                now9 = now9 or os.clock()
+
+                if os.clock() - now9 >= 1.5 and os.clock() >= (State.watchAt or 0) then
+                    State.watchAt = os.clock() + TIMING.WatchEvery
+                    local watchedStageIds = { want2.i }
+
+                    for _, value62 in ipairs(getWatchedStageIds(watchReachEdge)) do
+                        if value62 ~= want2.i then
+                            watchedStageIds[#watchedStageIds + 1] = value62
+                        end
+                    end
+
+                    while #watchedStageIds > 6 do
+                        table.remove(watchedStageIds)
+                    end
+
+                    fireRemote("HerdWatch", watchedStageIds)
+                    local herdList = remotes:FindFirstChild("HerdList")
+                    local count10 = 0
+
+                    if herdList then
+                        local ok30, result22 = pcall(herdList.InvokeServer, herdList, want2.i)
+
+                        if ok30 and type(result22) == "table" then
+                            for _, value63 in pairs(result22) do
+                                cacheHerdEntry(value63)
+                                count10 = count10 + 1
+                            end
+                        end
+                    end
+
+                    if State.watchTop ~= want2.i then
+                        local i9 = want2.i
+
+                        State.watched = true
+                        State.watchTop = i9
+
+                        appendLog(
+                            "Stage %s not rendered (edge=%.0f): received %d herd entries from server",
+                            tostring(want2.name),
+                            watchReachEdge,
+                            count10
+                        )
+                    end
+                end
+            elseif not isRecentlySniping or State.watchTop then
+                now9 = nil
+
+                if State.watchTop and (not want2 or hasRenderedHerdInStage(want2)) then
+                    State.watchTop = nil
+                end
+            else
+                now9 = nil
+            end
+
+            for key21, value64 in pairs(herdEntries) do
+                if caughtHerdIds[key21] or not getHerdPosition(value64) then
+                    herdEntries[key21] = nil
+                end
+            end
+        end)
+
+        if not ok29 and not State.herdErr then
+            State.herdErr = true
+            appendLog("Herd ERROR: %s", tostring(result21))
+        end
+
+        task.wait(0.5)
+    end
+
+    if State.watched then
+        pcall(function()
+            fireRemote("HerdWatch", getWatchedStageIds((getReachableStage())))
+        end)
+    end
+end)
+
+startWorker("Pets", function()
+    local flag3 = false
+
+    while State.Running do
+        if State.HideOtherPets then
+            flag3 = true
+            local ok31, result23 = pcall(hideOtherPlayersPets)
+
+            if not ok31 and not State.hideErr then
+                State.hideErr = true
+                appendLog("Hide Other Pets ERROR: %s", tostring(result23))
+            end
+        elseif flag3 then
+            flag3 = false
+            restorePetVisibility()
+        end
+
+        task.wait(0.5)
+    end
+
+    if flag3 then
+        restorePetVisibility()
+    end
+end)
+
+startWorker("Tap", function()
+    while State.Running do
+        local autoTapBoost = State.AutoTapBoost
+
+        local afkStation = autoTapBoost
+
+        afkStation = autoTapBoost and getPlayerAttribute("AfkTraining") and findPlayerGui("AfkStation")
+
+        if afkStation and afkStation.Enabled then
+            for _, value65 in ipairs(afkStation:GetChildren()) do
+                local isTapPopup = value65.Name == "Tap"
+
+                local button = isTapPopup
+                button = isTapPopup and value65:FindFirstChild("Button")
+
+                if button and not handledTapPopups[value65] then
+                    handledTapPopups[value65] = true
+                    task.wait(TIMING.TapDelay)
+
+                    if value65.Parent then
+                        local afkBoostUntil = getPlayerAttribute("AfkBoostUntil")
+                        State.tapMethod = State.tapMethod or 1
+                        local tapMethod = activateButton(button, State.tapMethod, false)
+
+                        local tapConfirmed = tapMethod
+
+                        tapConfirmed = tapMethod
+                            and waitUntil(function()
+                                return getPlayerAttribute("AfkBoostUntil") ~= afkBoostUntil
+                            end, 1.5)
+
+                        appendLog(
+                            "TAP x2: %s, click=%s",
+                            tapConfirmed and "OK" or "NOT CONFIRMED",
+                            tapMethod and buttonActivationMethods[tapMethod][1] or "unavailable"
+                        )
+
+                        if tapMethod and not tapConfirmed then
+                            State.tapMethod = tapMethod % 3 + 1
+                        end
+                    end
+                end
+            end
+        end
+
+        for key22 in pairs(handledTapPopups) do
+            if key22.Parent == nil then
+                handledTapPopups[key22] = nil
+            end
+        end
+
+        task.wait(0.1)
+    end
+end)
+
+startWorker("Skip", function()
+    while State.Running do
+        if State.SilentSnipe and isCutsceneQuiet() and Modules.ShotCutscene then
+            local ok32, cancel = pcall(Modules.ShotCutscene.cancel)
+
+            if not ok32 and not State.skipErr then
+                State.skipErr = true
+                appendLog("Skip cutscene ERROR: %s", tostring(cancel))
+            end
+        end
+
+        task.wait(0.1)
+    end
+end)
+
+startWorker("Side", function()
+    while State.Running do
+        local ok33, result24 = pcall(function()
+            if State.AutoEquipBest and State.newPet then
+                State.newPet = false
+                equipBestPets()
+            end
+
+            processAutomaticSelling()
+
+            if State.AutoIndex and hasIntervalElapsed("index", 20) then
+                claimCompletedIndexTrails()
+            end
+
+            if State.AutoQuest and os.clock() >= (actionCooldowns.quest or 0) then
+                actionCooldowns.quest = os.clock() + (processDailyQuestRewards() == false and 30 or 2)
+            end
+
+            if State.AutoOffline and hasIntervalElapsed("offline", 600) then
+                fireRemote("OfflineEarnings", "claim")
+            end
+        end)
+
+        if not ok33 then
+            appendLog("Side worker ERROR: %s", tostring(result24))
+            task.wait(2)
+        end
+
+        task.wait(0.25)
+    end
+end)
+
+startWorker("Main", function()
+    while State.Running do
+        local ok34, result25 = pcall(runFarmStep)
+
+        if not ok34 then
+            appendLog("Main worker ERROR: %s", tostring(result25))
+            task.wait(1)
+        end
+        -- Always give the scheduler a turn, including early-return success paths.
+        task.wait(0.05)
+    end
+end)
+
+startWorker("Blizzard", function()
+    while State.Running do
+        local ok, err = pcall(function()
+            if State.ConfigLoading or not Features.FrostAvailable() then
+                return
+            end
+            if State.AutoFrostClaim and os.clock() >= (Features.NextFrostClaim or 0) then
+                Features.NextFrostClaim = os.clock() + 5
+                local _, message = Features.ClaimFrostReward()
+                Features.FrostLastAction = message
+            end
+            if
+                State.AutoFrostRoll
+                and not State.AutoFrostMoths
+                and os.clock() >= (Features.NextFrostRoll or 0)
+            then
+                Features.NextFrostRoll = os.clock() + 8
+                local _, message = Features.RollFrostMutation()
+                Features.FrostLastAction = message
+            end
+        end)
+        if not ok then
+            Features.FrostRequestBusy = nil
+            Features.FrostLastAction = "Event error: " .. tostring(err)
+        end
+        task.wait(1)
+    end
+end)
+
+startWorker("Save", function()
+    while State.Running do
+        if logDirty and os.clock() >= (Features.NextLogSaveAt or 0) then
+            Features.NextLogSaveAt = os.clock() + 10
+            saveLog()
+        end
+
+        task.wait(2)
+    end
+end)
