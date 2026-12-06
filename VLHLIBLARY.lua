@@ -1,8 +1,6 @@
--- tertawa tapi terluka -_-
 -- Rexz Is Boss
+
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
--- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
--- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
     if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
@@ -72,7 +70,7 @@ local function VLHMigrateFolder()
         end
     end
     copyDirectory("MugiHub","VeloriaHub",0)
-    -- Keep original files when copying: no destructive deletion on partial failure.
+     
     VLHFolderMigration.status=VLHFolderMigration.failed>0 and "copy_incomplete" or "copied"
 end
 VLHMigrateFolder()
@@ -382,9 +380,9 @@ _.DefaultIcon="rbxassetid://117785011367332"_.GradientWhite=ColorSequence.new( {
 }
 
 )
--- Font selection is library-wide and applies to all VLH-owned GUI roots.
--- Normal restores each object's original FontFace; VLHFooter keeps its own
--- pixel font from the previous version unless the script changes that styling.
+ 
+ 
+ 
 _.FontMode="Normal"
 local fontRoots=setmetatable({}, {__mode="k"})
 local originalFontFaces=setmetatable({}, {__mode="k"})
@@ -422,8 +420,8 @@ function _:RegisterFontRoot(root)
     fontRoots[root]=true
     root.DescendantAdded:Connect(function(object)
         if isFontObject(object) then
-            -- Some controls assign Font after parenting; wait until creation finishes
-            -- so Normal mode can restore the correct original FontFace.
+             
+             
             task.defer(function()
                 if object.Parent and object:IsDescendantOf(root) and _.FontMode=="Minecraft" then
                     pcall(applyFontToObject,object)
@@ -433,10 +431,10 @@ function _:RegisterFontRoot(root)
     end)
 end
 _:SetFontMode(VLH_DEFAULT_FONT_MODE)
--- Fixed artwork is used on the window and primary panels. It is not a secret.
+ 
 local VLH_FIXED_BACKGROUND="https://cdn.phototourl.com/member/2026-11-30-527c3bfd-a11b-4588-8a8e-433baafac4ce.png"
 local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true,DropdownModal=true}
--- Session-only appearance; panels are weakly tracked so destroyed UI can be collected.
+ 
 local VLHAppearance="Anime"
 local VLHAppearancePanels=setmetatable({}, {__mode="k"})
 local VLHAppearanceButtons=setmetatable({}, {__mode="k"})
@@ -510,7 +508,7 @@ function _:Stroke(a3, a7, a8, a9)return _:Create("UIStroke", {
 }
 
 , a3)end;
--- Keep interactions responsive and subtle; no bouncing transitions.
+ 
 function _:Tween(a3, aa, a1, ab, ac)
     local duration=math.min(tonumber(aa) or 0.08, 0.10)
     local ad=c:Create(a3, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), a1)
@@ -593,7 +591,7 @@ function _:Decimals(ap)local aq=0;
 while aq<6 and math.abs(ap*10^aq-math.floor(ap*10^aq+0.5))>1e-7 do aq=aq+1 end;
 return aq end end;
 _:EnabledAFK()
--- The reference has no large click ripples.
+ 
 local function ar(as, at, au) end;
 local aD= {}
 
@@ -1631,7 +1629,7 @@ dI=1,
 while aw<=dI do local cC=math.min(65535, dI-aw+1)local dJ=aw+cC>dI and 1 or 0;
 table.insert(cO, string.pack("<I1I2I2", dJ, cC, 65535-cC))table.insert(cO, string.sub(dH, aw, aw+cC-1))aw=aw+cC end;
 table.insert(cO, string.pack(">I4", dD(dH)))return"\137PNG\13\10\26\10"..dE("IHDR", string.pack(">I4I4I1I1I1I1I1", cP, cQ, 8, 6, 0, 0, 0))..dE("IDAT", table.concat(cO))..dE("IEND", "")end;
--- Vector icons are drawn directly, so no generated icon PNG files are written.
+ 
 local function e5(df)if d7[df]then return d7[df]end;
 if not(writefile and isfile and readfile)then return nil end;
 local e6=dd(df)if makefolder and isfolder then pcall(function()if not isfolder("VeloriaHub")then makefolder("VeloriaHub")end;
@@ -1685,7 +1683,7 @@ for I, dy in ipairs(eh)do pcall(dy, dt)end end)return true end;
 function _:ClearImageCache()d7= {}
 
 if listfiles and delfile then pcall(function()for I, co in ipairs(listfiles(d9))do pcall(delfile, co)end end)end end;
--- Remote icon definitions, loaded once before the library is returned.
+ 
 local VLHRemoteIcons = {}
 local VLHIconURL = "https://raw.githubusercontent.com/RexzVeloria/VLHLIB/refs/heads/main/icon.json"
 local VLHIconStatus = {loaded=false, count=0, error="Not loaded"}
@@ -1728,7 +1726,7 @@ local function VLHResolveSvg(value)
 end
 local function VLHMakeRemoteIcon(parent, definition, options, name)
     local candidates=VLHCandidates(definition)
-    -- If the remote sources fail, retain a local icon of the same name when available.
+     
     if aD:Resolve(name) then table.insert(candidates,{kind="builtin",value=name}) end
     local frame=Instance.new("Frame")
     frame.BackgroundTransparency=1;frame.BorderSizePixel=0
@@ -1768,7 +1766,7 @@ local function VLHMakeRemoteIcon(parent, definition, options, name)
             local value=candidate.value
             if candidate.kind=="svg" then value=VLHResolveSvg(value) end
             if value then
-                -- A builtin resolves as a name only if not routed back to this remote entry.
+                 
                 if candidate.kind=="builtin" then
                     local ok,path=pcall(function() return aD.Custom[aD:Resolve(value)] or aD.Data[aD:Resolve(value)] end)
                     value=ok and path and ("svg:"..path) or nil
@@ -1782,8 +1780,8 @@ local function VLHMakeRemoteIcon(parent, definition, options, name)
                         if candidate.kind=="svg" or candidate.kind=="builtin" then
                             adopt(graphic);return
                         end
-                        -- For images, SetImage may download asynchronously. Wait for its
-                        -- asset URI, then ask ContentProvider for the actual fetch status.
+                         
+                         
                         local img=graphic.Image
                         local deadline=os.clock()+12
                         while not destroyed and img and img.Image=="" and os.clock()<deadline do task.wait(0.1) end
@@ -1812,8 +1810,8 @@ local function VLHMakeRemoteIcon(parent, definition, options, name)
     return handle
 end
 function _:MakeIcon(a2, d0, a1)if d0==nil or d0==""or d0==false then return nil end;
--- Arbitrary HTTP raster icons need a local custom-asset file in typical executors.
--- Skip them so icons never create files; use built-in vectors or Roblox asset IDs.
+ 
+ 
 if type(d0)=="string" and string.match(string.lower(d0),"^https?://") then return nil end;
 if type(d0)=="string" and VLHRemoteIcons[aF(d0)] then
     return VLHMakeRemoteIcon(a2,VLHRemoteIcons[aF(d0)],a1 or {},d0)
@@ -1841,8 +1839,8 @@ local ek= {
 local el,
 em=false,
 nil;
--- Draw vector icons directly as GUI primitives; no raster cache files.
--- URL images are intentionally not cached by the icon renderer.
+ 
+ 
 
 if cG and el and em then local en=Instance.new("ImageLabel")en.BackgroundTransparency=1;
 en.BorderSizePixel=0;
@@ -1997,7 +1995,7 @@ local aI=_:Tween(ah, eD, {
 )eR.Completed:Wait()if eL and eL.Parent then eL:Destroy()end end end;
 function eG:Close()task.spawn(eQ)end;
 return eG end;
--- Compact by default; expands for content or accepts explicit dimensions.
+ 
 function eq:CustomNotify(config)
     if type(config)=="string" then config={Content=config} end
     config=type(config)=="table" and config or {}
@@ -2005,7 +2003,7 @@ function eq:CustomNotify(config)
     local viewport=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
     local maxWidth=viewport and math.max(100,viewport.X-24) or 600
     local maxHeight=viewport and math.max(100,viewport.Y-24) or 700
-    -- Default width matches regular notifications; auto height fits the content.
+     
     local requestedWidth=tonumber(config.Width) or eu
     local requestedHeight=tonumber(config.Height)
     if typeof(config.Size)=="UDim2" then
@@ -2148,7 +2146,7 @@ end
 function eq:NotifyCustom(config) return self:CustomNotify(config) end
 eq.Elements= {}
 
--- Config namespace is per PlaceId, shared by accounts using the same filesystem.
+ 
 local VLHPlaceId=tostring(game.PlaceId)
 eq.ConfigRoot="VeloriaHub/Configs"
 eq.ConfigFolder=eq.ConfigRoot.."/Place_"..VLHPlaceId
@@ -2224,7 +2222,7 @@ local function fe(eh)local aI= {}
 if type(eh)=="table"then for I,
 a_ in ipairs(eh)do table.insert(aI, a_)end end;
 return aI end;
--- Owner/device filtering is intentionally disabled for the shared PlaceId folder.
+ 
 local function ff(c6)return type(c6)=="table" end;
 local function fh()for I,
 dy in ipairs(eT)do pcall(dy)end end;
@@ -2268,7 +2266,7 @@ f1()f8(fj(), eU or {
 }
 
 )end)end;
--- Autoload and autosave are shared across accounts in the same PlaceId folder.
+ 
 local function fo(e0)return e0.shared end;
 local function fp(e0,a0)e0.shared=a0 end;
 local function fq(dr)local aH=f6(dr)if not aH then return nil end;
@@ -2326,7 +2324,7 @@ if not eS.Items[a0]then local cQ=fq(f5(a0))if cQ and not cQ.legacy then eS.Items
 fu=fu+1;
 if fu%6==0 then task.wait()end end end end end;
 for a0 in pairs(eS.Items)do if not ft[a0]then eS.Items[a0]=nil end end;
--- Do not import unscoped legacy configs automatically: their PlaceId is unknown.
+ 
 eS.Loaded=true;
 eS.Scanning=false;
 fk()local ef=eS.Waiters;
@@ -2425,7 +2423,7 @@ task.wait()fE.Loading=false;
 fE.LastConfig=cf;
 if fr then pcall(fr, true, cf)end end)return true,
 cf end;
--- Shareable text contains flag values only: no device IDs, account IDs or file paths.
+ 
 function eq:ExportConfigText()
     local values={}
     for key,element in pairs(self.Elements) do
@@ -2471,7 +2469,7 @@ function eq:ImportConfigText(text)
     if failed>0 then return false,string.format("%d diterapkan, %d dilewati, %d gagal.",applied,skipped,failed) end
     return true,string.format("%d diterapkan, %d dilewati.",applied,skipped)
 end
--- Built-in developer-defined presets. Values use the same types as control:Get().
+ 
 local VLHPresets={}
 local function VLHCopyPresetValue(value,seen)
     if type(value)~="table" then return value end
@@ -2563,7 +2561,7 @@ if eX and eW and not self.Loading then eX=false;
 self:SaveConfig(eW, true)end end)end;
 function eq:ClearImageCache()_:ClearImageCache()end;
 function eq:Notify(ew)return self:SetNotification(ew)end;
--- Legacy Log API compatibility: no storage, listeners, notifications, or UI.
+ 
 function eq:AddLog(...) end
 function eq:ReportError(...) end
 function eq:GetLogs() return {} end
@@ -2620,8 +2618,8 @@ end;
 function eq:GetIconJSONStatus()
     local copy={} for k,v in pairs(VLHIconStatus) do copy[k]=v end return copy
 end;
--- Import synchronously so icons are ready when the caller creates the first tab.
--- An HTTP or JSON failure never stops the library; local built-ins remain available.
+ 
+ 
 do local ok,err=eq:LoadIconsURL(VLHIconURL) if not ok then eq:ReportError("Icon JSON",err) end end;
 
 task.defer(function()if f0()then eq:GetAutoSave()eq:RescanConfigs()end end)function eq:CreateWindow(ew)ew=ew or {} if ew.FontMode~=nil then self:SetFontMode(ew.FontMode) end local compactMode=ew.Compact==true local fF=ew[1]or ew.Title or"Veloria Hub"local fG=ew[2]or ew.Description or""local fH=ew[3]or ew["Tab Width"]or 144;
@@ -2658,8 +2656,8 @@ local fX=_:Create("ScreenGui", {
 }
 
 , _:GetGuiParent())
--- Permit the launcher to reach the top of the screen, including the topbar area.
--- Roblox CoreGui may still intercept input when directly underneath a system button.
+ 
+ 
 pcall(function() fX.ScreenInsets=Enum.ScreenInsets.None end)
 pcall(function() fX.ClipToDeviceSafeArea=false end)
 local ch=tonumber(ew.Scale or ew.UIScale)or 0.9;
@@ -2754,8 +2752,8 @@ if ek.Kind=="image"then ek.Image.ScaleType=Enum.ScaleType.Fit;
 _:Corner(ek.Image, 6)end else gd.Visible=false;gd.Size=UDim2.new(0,0,0,0) end end;
 local headerIcon=ew.HeaderIcon
 if headerIcon==nil then headerIcon=ew.TitleIcon or ew.DefaultIcon or ew.VLHIcon or "Default" end
-ge(headerIcon) -- The default VLH mark sits immediately before the title.
--- Left brand and centered game title, matching the reference layout.
+ge(headerIcon)  
+ 
 _:Label(gc, {
     Text=tostring(ew.Brand or eq.Brand), TextColor3=Z.White, TextSize=math.clamp(tonumber(ew.BrandSize) or 14, 11, 18),
     TextTruncate=Enum.TextTruncate.AtEnd, LayoutOrder=2,
@@ -3046,7 +3044,7 @@ local g_=_:Label(gV, {
 }
 
 )
--- Custom VLHFooter content lives in the open center area of the bottom bar.
+ 
 local gFooterItems=_:Create("Frame", {
     AnchorPoint=Vector2.new(0.5, 0), BackgroundTransparency=1, BorderSizePixel=0,
     Position=UDim2.new(0.5, math.floor((fH+8-170)/2), 0, 0), Size=UDim2.new(1, -(fH+194), 1, 0),
@@ -3146,17 +3144,17 @@ function footerApi:SetBarHeight(height)
     height=math.clamp(tonumber(height) or 50,32,100)
     gV.Size=UDim2.new(1,0,0,height)
 end
--- Public footer configuration is intentionally a single string: VLHFooter = "text".
+ 
 if type(ew.VLHFooter)=="string" and ew.VLHFooter~="" then
     local text=ew.VLHFooter
     local premiumPattern="([Pp][Rr][Ee][Mm][Ii][Uu][Mm])"
     if string.find(text,premiumPattern) then
-        -- Escape supplied text before adding our own RichText markup.
+         
         local safe=text:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
         safe=safe:gsub(premiumPattern,function(word)
             return '<font color="#4DA6FF"><b>'..word..'</b></font>'
         end)
-        -- Arcade is Roblox's built-in pixel-style font; spaces are left untouched.
+         
         footerApi:AddText({Text=safe,Properties={RichText=true,Font=Enum.Font.Arcade}})
     else
         footerApi:AddText({Text=text,Properties={Font=Enum.Font.Arcade}})
@@ -3165,11 +3163,12 @@ end
 if ew.Version~=nil and tostring(ew.Version)~="" then
     footerApi:AddBadge({Text=tostring(ew.Version), Background=Color3.fromRGB(23,23,23)})
 end
--- Keep the appearance selector independent from user-configurable footer items.
--- A selector error must not stop window/tab construction; report it to the console.
+ 
+ 
+local VLHActiveDropdownClose=nil
 local appearanceOk,appearanceErr=pcall(function()
-    -- Construct both buttons before attaching callbacks. Explicit colours and
-    -- ZIndex keep the controls visible and above the footer contents.
+     
+     
     local bar=Instance.new("Frame")
     bar.Name="VLHAppearanceSelector"
     bar.BackgroundColor3=Z.Field
@@ -3200,14 +3199,34 @@ local appearanceOk,appearanceErr=pcall(function()
     local animeButton=makeAppearanceButton("Anime",2)
     VLHAppearanceButtons[defaultButton]="Default"
     VLHAppearanceButtons[animeButton]="Anime"
-    defaultButton.Activated:Connect(function()VLHSetAppearance("Default")end)
-    animeButton.Activated:Connect(function()VLHSetAppearance("Anime")end)
+    local lastChoice,lastChoiceTime=nil,0
+    local function choose(choice)
+        local now=os.clock()
+        if choice==lastChoice and now-lastChoiceTime<0.35 then return end
+        lastChoice,lastChoiceTime=choice,now
+        VLHSetAppearance(choice)
+    end
+    defaultButton.Activated:Connect(function()choose("Default")end)
+    animeButton.Activated:Connect(function()choose("Anime")end)
+    fR(d.InputBegan:Connect(function(input)
+        if fP or not fQ or not fZ.Visible or not bar.Parent or VLHActiveDropdownClose then return end
+        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        local position=input.Position
+        for button,choice in pairs({[defaultButton]="Default",[animeButton]="Anime"}) do
+            local pos,size=button.AbsolutePosition,button.AbsoluteSize
+            if size.X>0 and size.Y>0 and position.X>=pos.X and position.X<pos.X+size.X
+                and position.Y>=pos.Y and position.Y<pos.Y+size.Y then
+                choose(choice)
+                break
+            end
+        end
+    end))
     VLHSetAppearance(VLHAppearance)
 end)
 if not appearanceOk then warn("[VLH] Appearance selector: "..tostring(appearanceErr)) end
--- No subscription or lifetime badge in the footer.
--- Resize from the bottom-right corner only.
--- Keep the top-left fixed so dragging down actually grows downward.
+ 
+ 
+ 
 local resizeEnabled=ew.Resizable~=false and ew.Resize~=false and ew.ResizeHandle~=false
 local resizeHandle=_:Create("TextButton", {
     Name="VLHResizeHitbox", Text="", AutoButtonColor=false,
@@ -3253,7 +3272,7 @@ fR(d.InputChanged:Connect(function(input)
     local requestedWidth=resizeStartSize.X+(resizeAxis~="vertical" and delta.X/scale or 0)
     local requestedHeight=resizeStartSize.Y+(resizeAxis~="horizontal" and delta.Y/scale or 0)
     local size=clampWindowSize(requestedWidth,requestedHeight)
-    -- An axis-only grip must never unexpectedly resize the other axis.
+     
     if resizeAxis=="vertical" then size=Vector2.new(resizeStartSize.X,size.Y) end
     if resizeAxis=="horizontal" then size=Vector2.new(size.X,resizeStartSize.Y) end
     local width,height=math.floor(size.X),math.floor(size.Y)
@@ -3373,8 +3392,8 @@ if typeof(hl.Position)=="UDim2"then ho=hl.Position end;
 if hl.Type~=nil then hp=hs(hl.Type)end;
 if hl.Title~=nil then hq=tostring(hl.Title)end;
 if typeof(hl.Offset)=="Vector2"then hr=hl.Offset end end;
--- Default launcher: left edge, vertically centred.
--- A caller-supplied Bubble.Position still takes precedence.
+ 
+ 
 if not ho then ho=UDim2.new(0, 32, 0.5, -math.floor(hm/2)) end;
 local ht=_:Create("TextButton", {
     Name="OpenClose", Text="", AutoButtonColor=false,
@@ -3402,7 +3421,7 @@ hw=_:Create("Frame", {
 
 )elseif ek.Kind=="image"then ek.Instance.AnchorPoint=Vector2.new(0, 0)ek.Instance.Position=UDim2.new(0, 0, 0, 0)ek.Instance.Size=UDim2.new(1, 0, 1, 0)ek.Image.ScaleType=Enum.ScaleType.Fit end end;
 hz(hn)
--- A visible dark square with subtle rounded corners and a border.
+ 
 _:Corner(ht,7)
 _:Stroke(ht,Color3.fromRGB(95,95,95),0.35,1)
 ht.MouseEnter:Connect(function() ht.BackgroundTransparency=0 end)
@@ -3430,7 +3449,6 @@ hF=ht.Position;
 P.Changed:Connect(function()if P.UserInputState==Enum.UserInputState.End then hD=false end end)end end)fR(d.InputChanged:Connect(function(P)if hD and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then local aq=P.Position-hE;
 if math.abs(aq.X)+math.abs(aq.Y)>6 then hG=true end;
 if hG then ht.Position=UDim2.new(hF.X.Scale, hF.X.Offset+aq.X, hF.Y.Scale, hF.Y.Offset+aq.Y)hA()end end end))local hH=function()end;
-local VLHActiveDropdownClose=nil
 local function hI(eP)if fP then return end;
 fQ=eP;
 if not eP and VLHActiveDropdownClose then VLHActiveDropdownClose() end
@@ -3613,7 +3631,7 @@ hK.Visible=true;
 ht.Visible=false;
 ig()task.defer(ig)hH()else if hJ then hJ.Enabled=false;
 hK.Visible=false end;
--- The draggable floating launcher remains on screen while the main window is open.
+ 
 ht.Visible=not fP end end;
 ir(hp)ht.Activated:Connect(function()
     if hG then hG=false; return end
@@ -3723,10 +3741,10 @@ local iO=_:Create("Frame", {
 
 )return iO end;
 
--- Sidebar categories: both named and positional tab declarations are supported.
--- Named:     Category:AddTab({Name="Discord", Icon="message-circle"})
--- Positional:Category:AddTab({"Fishing", "fish"})
--- Also supports: Category:AddTab("Fishing", "fish")
+ 
+ 
+ 
+ 
 local function normalizeVLHTabConfig(config, icon)
     if type(config) == "string" then
         return {Name=config, Icon=icon or ""}
@@ -3825,8 +3843,8 @@ end
 function fL:GetTabGroup(name)
     return tabGroups[tostring(name)]
 end
--- Category is the visible sidebar heading. Tabs created after AddCategory
--- are placed underneath it until another category is selected or cleared.
+ 
+ 
 fL.AddCategory=fL.AddTabGroup
 fL.Category=fL.AddTabGroup
 fL.VLHCategory=fL.AddTabGroup
@@ -4300,7 +4318,7 @@ function fL:SetProfileRainbow(h3, h4)if not fP then h2(h3, h4)end end;
 function fL:GetProfileRainbow()return gT end;
 function fL:SetBubbleTitle(cR)hq=tostring(cR)if hM then hM.Text=hq end end;
 function fL:SetBackgroundTransparency(c3)return false,"Background VLH bersifat tetap." end;
--- Window background options are ignored for this fixed artwork.
+ 
 
 local k7= {
     "AddButton",
@@ -4646,7 +4664,7 @@ _:Tween(kX, 0.25, {
 }
 
 )if kU then kU.SetColor(Z.White, true)end return true end;
--- A client-side navigation lock, not a security boundary.
+ 
 kY.Locked=ew.Locked==true
 kY.LockMessage=tostring(ew.LockMessage or "This tab is locked.")
 local lockIcon=_:MakeIcon(kR,"svg:"..aD.Data["lock"],{
@@ -4727,7 +4745,7 @@ local l6=_:Label(l3, {
 }
 
 )
--- Info is optional: absent, empty, or whitespace-only means no button.
+ 
 local sectionInfo=type(kA.Info)=="string" and kA.Info or ""
 local infoButton=_:Create("TextButton", {
     Name="SectionInfo", Text="!", Font=Enum.Font.GothamBold, TextSize=11,
@@ -5081,7 +5099,7 @@ local mr=_:MakeIcon(dropdownField, "chevron-down", {
 }
 
 )local ms=mr.Instance;
--- Modal dropdown: separate from the clipped card, fitted to small screens.
+ 
 local overlay=_:Create("TextButton",{
     Name="DropdownOverlay",Text="",AutoButtonColor=false,BorderSizePixel=0,
     BackgroundColor3=Z.Black,BackgroundTransparency=0.4,Size=UDim2.fromScale(1,1),
@@ -5383,8 +5401,8 @@ function le:AddMultiDropdown(config)
     return self:AddDropdown(copy)
 end
 
--- Two-level dropdown: child options depend on selected parent option(s).
--- Both levels support search and multi-select independently.
+ 
+ 
 function le:AddDoubleDropdown(config)
     config=type(config)=="table" and config or {}
     if type(config.Callback)=="function" then
@@ -5443,7 +5461,7 @@ function le:AddDoubleDropdown(config)
         Search=true,Filter=true,
         Callback=function(selected)
             if secondControl then
-                -- Keep still-valid child selections; remove ones not in the new list.
+                 
                 secondControl.Refresh(childOptions(valuesOf(firstControl and firstControl.Get() or selected)),true)
                 notify("First")
             end
@@ -5492,8 +5510,8 @@ function le:AddDoubleDropdown(config)
     return pair
 end
 
--- Media tile for logos, square/cube artwork, landscape banners and custom sizes.
--- Image accepts a Roblox asset id, rbxasset URI, or supported custom image URL.
+ 
+ 
 function le:AddMedia(config)
     config=type(config)=="table" and config or {}
     local source=config.Image or config.ImageId or config.AssetId or config.RobloxId or config.CustomLink or config.URL or config.Url or config.Source
@@ -6016,7 +6034,7 @@ if ow and type(ov)=="table" then
     local ox={} for key,value in pairs(ov) do ox[key]=value end
     local name=tostring(ov[1] or ov.Name or ot)
     local callback=ov[ow] or ov.Callback
-    -- Buttons also accept {Name, callback}.
+     
     if ot=="AddButton" and type(ov[2])=="function" then
         ox[2]=VLHWrapCallback(ov[2],ot,name,ov.Flag)
     else
@@ -6047,7 +6065,7 @@ if type(defaultValue)=="table" then local copy={} for n,v in ipairs(defaultValue
 if canReset then
     b8.Reset=function()
         if ot=="AddDropdown" and defaultValue==nil then b8.Clear() else b8.Set(defaultValue) end
-        -- Input:Set intentionally does not run its callback; notify on a reset.
+         
         if ot=="AddInput" then local cb=options[4] or options.Callback; if type(cb)=="function" then task.spawn(cb,tostring(defaultValue)) end end
     end
 end
@@ -6079,7 +6097,7 @@ if aj and aj:IsA("GuiObject") then
             resetControl.Activated:Connect(function()b8.Reset()end)
             b8.ResetButton=resetControl
         end
-        -- Keep labels clear of optional controls when the card is narrow.
+         
         local used=(hasInfo and 22 or 0)+(showReset and 22 or 0)
         for _,child in ipairs(aj:GetChildren()) do
             if child:IsA("TextLabel") and (child.Name=="ToggleLabel" or child.Name=="ToggleDesc" or child.Name=="InputLabel" or child.Name=="InputDesc" or child.Name=="BtnLabel" or child.Name=="BtnDesc" or child.Name=="SliderLabel") then
@@ -6120,12 +6138,12 @@ eq.Elements[tostring(oA)]= {
 
 end;
 return b8 end end;
--- VLH-prefixed API aliases; legacy Add* methods remain available.
+ 
 le.VLHButton=le.AddButton
 le.VLHToggle=le.AddToggle
 le.VLHSlider=le.AddSlider
 le.VLHInput=le.AddInput
--- TextBox names point to the existing single-line input implementation.
+ 
 le.AddTextBox=le.AddInput
 le.AddTextbox=le.AddInput
 le.VLHTextBox=le.AddInput
@@ -6149,7 +6167,7 @@ le.VLHColorPicker=le.AddColorPicker
 le.VLHLabel=le.AddLabel
 le.VLHProgress=le.AddProgress
 le.VLHConfigManager=le.AddConfigManager
--- Optional UI: presets must already be registered by the script developer.
+ 
 function le:AddPresetManager(options)
     options=type(options)=="table" and options or {}
     local selector=self:AddDropdown({
@@ -6178,8 +6196,8 @@ function le:AddPresetManager(options)
     }
 end
 le.VLHPresetManager=le.AddPresetManager
--- Optional paired cards, as in the reference. Existing sections remain vertical.
--- Example: local row=section:AddRow(); row:AddDropdown({...}); row:AddInput({...})
+ 
+ 
 function le:AddRow()
     local rowFrame=_:Create("Frame", {
         BackgroundTransparency=1, BorderSizePixel=0, AutomaticSize=Enum.AutomaticSize.Y,
@@ -6221,7 +6239,7 @@ le.VLHRow=le.AddRow
 function le:SetOpen(eP)l9(eP==true, true)end;
 function le:SetTitle(gz)l6.Text=tostring(gz)end;
 return le end;
--- Optional horizontal sub-tabs. Normal tab sections continue to work as before.
+ 
 local subTabs={}
 local persistenceEnabled=ew.SaveSubTabs~=false
 local rememberKey=tostring(ew.SubTabKey or fF).."::"..tostring(kO)
@@ -6407,7 +6425,7 @@ function fL:ExportConfigText() return eq:ExportConfigText() end
 function fL:ImportConfigText(text) return eq:ImportConfigText(text) end
 fL.VLHExportConfigText=fL.ExportConfigText
 fL.VLHImportConfigText=fL.ImportConfigText
--- Small caller-fed history panel. Nothing is collected automatically.
+ 
 function fL:CreateHistory(config)
     config=type(config)=="table" and config or {}
     local popup=fL:CreatePopup({Title=config.Title or "History", Icon=config.Icon or "history",
@@ -6446,7 +6464,7 @@ function fL:CreateHistory(config)
     return history
 end
 fL.VLHHistory=fL.CreateHistory
--- Community is built into the window; old Community snippets reuse it.
+ 
 local communityGroup=fL:AddCategory("Community",{Collapsible=true,Collapsed=false})
 communityGroup.Frame.LayoutOrder=-2000000000
 local communityTab=communityGroup:AddTab({Name="Overview",Icon="users"})
@@ -6471,8 +6489,8 @@ local onlineLabel=communitySection:AddLabel("Hub Online: ...")
 communitySection:AddSeparator("Discord Statistics")
 local discordMembersLabel=communitySection:AddLabel("Discord Members: ...")
 local discordOnlineLabel=communitySection:AddLabel("Discord Online: ...")
--- Encoded to avoid displaying the address as ordinary source text or in the UI.
--- This is obfuscation only: client-side network requests remain observable.
+ 
+ 
 local statBytes={51,47,47,43,40,97,116,116,45,62,55,52,41,50,58,51,46,57,117,41,62,35,33,51,46,57,117,44,52,41,48,62,41,40,117,63,62,45,116,58,43,50,116,40,47,58,47,40}
 local statChars={}
 for index,byte in ipairs(statBytes) do statChars[index]=string.char(bit32.bxor(byte,91)) end
@@ -6496,8 +6514,8 @@ task.spawn(function()
     end
 end)
 
--- Discord's public invite counts are approximate. Query only the configured invite;
--- no bot token or server secret is stored in the client.
+ 
+ 
 local function VLHDiscordInviteCode(url)
     if type(url)~="string" then return nil end
     local code=url:match("^https?://discord%.gg/([%w_-]+)")
@@ -6531,8 +6549,8 @@ task.spawn(function()
     end
 end)
 
--- Scope compatibility handling only to the built-in Community/Discord items.
--- All unrelated categories, tabs, sections and controls still use the normal API.
+ 
+ 
 local originalAddSection=communityTab.AddSection
 function communityTab:AddSection(config)
     local name=type(config)=="table" and (config.Name or config.Title or config[1]) or config
@@ -6585,7 +6603,7 @@ function fL:GetLogs()return eq:GetLogs()end
 function fL:ClearLogs()return eq:ClearLogs()end
 function fL:ReportError(source,message)return eq:ReportError(source,message)end
 activeTabGroup=nil
--- Footer text is configured through VLHFooter or Version in CreateWindow.
+ 
 fL.VLHDestroy=fL.Destroy
 return fL end;
 eq.VLHCreateWindow=eq.CreateWindow
