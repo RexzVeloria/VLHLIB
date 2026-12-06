@@ -1,4 +1,4 @@
- -- Sick
+ 
  
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
  
@@ -438,8 +438,8 @@ local VLH_FIXED_BACKGROUND="https://cdn.phototourl.com/member/2026-11-30-527c3bf
 local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true,DropdownModal=true}
  
 local VLHAppearance="Anime"
-local VLHAppearancePanels=setmetatable({}, {__mode="k"})
-local VLHAppearanceButtons=setmetatable({}, {__mode="k"})
+local VLHAppearancePanels={}
+local VLHAppearanceSelectors={}
 local function VLHSetAppearance(mode)
     local requested=string.lower(tostring(mode or ""))
     if requested~="anime" and requested~="default" then return false end
@@ -447,12 +447,8 @@ local function VLHSetAppearance(mode)
     for panel in pairs(VLHAppearancePanels) do
         pcall(function()panel.ImageTransparency=VLHAppearance=="Anime" and 0.12 or 1 end)
     end
-    for button,choice in pairs(VLHAppearanceButtons) do
-        pcall(function()
-            button.Text=choice
-            button.TextColor3=choice==VLHAppearance and Z.White or Z.Sub
-            button.BackgroundColor3=choice==VLHAppearance and Color3.fromRGB(55,55,55) or Color3.fromRGB(10,10,10)
-        end)
+    for selector,refresh in pairs(VLHAppearanceSelectors) do
+        if selector.Parent then pcall(refresh) else VLHAppearanceSelectors[selector]=nil end
     end
     return true
 end
@@ -481,6 +477,9 @@ function _:Create(a0,a1,a2)
     end
     if fixed then
         VLHAppearancePanels[a3]=true
+        pcall(function()
+            a3.Destroying:Connect(function()VLHAppearancePanels[a3]=nil end)
+        end)
         task.defer(function()
             if a3.Parent and type(_.SetImage)=="function" then
                 pcall(function() _:SetImage(a3,VLH_FIXED_BACKGROUND) end)
@@ -3170,42 +3169,69 @@ end
  
 local VLHActiveDropdownClose=nil
 local appearanceOk,appearanceErr=pcall(function()
-    local function makeButton(choice,right)
-        local button=Instance.new("TextButton")
-        button.Name="VLHAppearance"..choice
-        button.Text=choice
-        button.Font=Enum.Font.GothamBold
-        button.TextSize=10
-        button.TextColor3=Z.White
-        button.AutoButtonColor=false
-        button.BackgroundColor3=Color3.fromRGB(10,10,10)
-        button.BorderSizePixel=0
-        button.AnchorPoint=Vector2.new(1,0.5)
-        button.Position=UDim2.new(1,-right,0.5,0)
-        button.Size=UDim2.fromOffset(69,30)
-        button.ZIndex=70
-        button.Active=true
-        button.Parent=gV
-        VLHAppearanceButtons[button]=choice
-        button.Activated:Connect(function()VLHSetAppearance(choice)end)
-        return button
+    local selector=Instance.new("TextButton")
+    selector.Name="VLHAppearanceSelector"
+    selector.Text=""
+    selector.AutoButtonColor=false
+    selector.Active=true
+    selector.BackgroundColor3=Color3.fromRGB(9,9,9)
+    selector.BorderSizePixel=0
+    selector.AnchorPoint=Vector2.new(1,0.5)
+    selector.Position=UDim2.new(1,-34,0.5,0)
+    selector.Size=UDim2.fromOffset(142,30)
+    selector.ZIndex=70
+    local defaultLabel=Instance.new("TextLabel")
+    defaultLabel.Name="Default"
+    defaultLabel.Text="Default"
+    defaultLabel.Font=Enum.Font.GothamBold
+    defaultLabel.TextSize=10
+    defaultLabel.BackgroundColor3=Color3.fromRGB(9,9,9)
+    defaultLabel.BorderSizePixel=0
+    defaultLabel.Position=UDim2.fromOffset(2,2)
+    defaultLabel.Size=UDim2.new(0.5,-2,1,-4)
+    defaultLabel.ZIndex=71
+    local animeLabel=Instance.new("TextLabel")
+    animeLabel.Name="Anime"
+    animeLabel.Text="Anime"
+    animeLabel.Font=Enum.Font.GothamBold
+    animeLabel.TextSize=10
+    animeLabel.BackgroundColor3=Color3.fromRGB(9,9,9)
+    animeLabel.BorderSizePixel=0
+    animeLabel.Position=UDim2.new(0.5,0,0,2)
+    animeLabel.Size=UDim2.new(0.5,-2,1,-4)
+    animeLabel.ZIndex=71
+    defaultLabel.Parent=selector
+    animeLabel.Parent=selector
+    selector.Parent=gV
+    pcall(function()_:Corner(selector,14);_:Stroke(selector,Z.White,0.8,1);_:Corner(defaultLabel,12);_:Corner(animeLabel,12)end)
+    local function refreshSelector()
+        local isDefault=VLHAppearance=="Default"
+        defaultLabel.BackgroundColor3=isDefault and Color3.fromRGB(55,55,55) or Color3.fromRGB(9,9,9)
+        animeLabel.BackgroundColor3=not isDefault and Color3.fromRGB(55,55,55) or Color3.fromRGB(9,9,9)
+        defaultLabel.TextColor3=isDefault and Z.White or Z.Sub
+        animeLabel.TextColor3=not isDefault and Z.White or Z.Sub
     end
-    local defaultButton=makeButton("Default",107)
-    local animeButton=makeButton("Anime",34)
-    fR(d.InputBegan:Connect(function(input)
-        if fP or not fQ or not fZ.Visible or not gV.Parent or VLHActiveDropdownClose then return end
-        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-        local position=input.Position
-        for button,choice in pairs({[defaultButton]="Default",[animeButton]="Anime"}) do
-            local pos,size=button.AbsolutePosition,button.AbsoluteSize
-            if size.X>0 and size.Y>0 and position.X>=pos.X and position.X<pos.X+size.X
-                and position.Y>=pos.Y and position.Y<pos.Y+size.Y then
-                VLHSetAppearance(choice)
-                break
-            end
+    VLHAppearanceSelectors[selector]=refreshSelector
+    local function selectAt(position)
+        if not position or not selector.Parent then return end
+        local pos,size=selector.AbsolutePosition,selector.AbsoluteSize
+        if size.X<=0 or size.Y<=0 or position.X<pos.X or position.X>=pos.X+size.X
+            or position.Y<pos.Y or position.Y>=pos.Y+size.Y then return end
+        VLHSetAppearance(position.X<pos.X+size.X/2 and "Default" or "Anime")
+    end
+    selector.Activated:Connect(function(input)
+        if input and input.Position then selectAt(input.Position)
+        else
+            local ok,position=pcall(function()return d:GetMouseLocation()end)
+            if ok then selectAt(position)end
         end
+    end)
+    fR(d.InputBegan:Connect(function(input)
+        if fP or not fQ or not fZ.Visible or not selector.Parent or VLHActiveDropdownClose then return end
+        if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then selectAt(input.Position) end
     end))
-    VLHSetAppearance(VLHAppearance)
+    pcall(function()selector.Destroying:Connect(function()VLHAppearanceSelectors[selector]=nil end)end)
+    refreshSelector()
 end)
 if not appearanceOk then warn("[VLH] Appearance selector: "..tostring(appearanceErr)) end
  
