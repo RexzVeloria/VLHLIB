@@ -1,6 +1,8 @@
--- Rexz Is Boss
-
+ 
+ 
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
+ 
+ 
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
     if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
@@ -447,9 +449,9 @@ local function VLHSetAppearance(mode)
     end
     for button,choice in pairs(VLHAppearanceButtons) do
         pcall(function()
-            local selected=choice==VLHAppearance
-            button.BackgroundColor3=selected and Color3.fromRGB(55,55,55) or Color3.fromRGB(10,10,10)
-            button.TextColor3=selected and Z.White or Z.Sub
+            button.Text=choice
+            button.TextColor3=choice==VLHAppearance and Z.White or Z.Sub
+            button.BackgroundColor3=choice==VLHAppearance and Color3.fromRGB(55,55,55) or Color3.fromRGB(10,10,10)
         end)
     end
     return true
@@ -3092,6 +3094,7 @@ function footerApi:AddBadge(config)
     _:Corner(badge,6)
     _:Stroke(badge,config.BorderColor or Z.White,0.86,1)
     _:Create("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},badge)
+    if type(config.Properties)=="table" then for key,value in pairs(config.Properties) do pcall(function()badge[key]=value end) end end
     return {Frame=badge,Set=function(_,value)if badge.Parent then badge.Text=tostring(value)end end,
         Destroy=function()if badge.Parent then badge:Destroy()end end}
 end
@@ -3155,9 +3158,9 @@ if type(ew.VLHFooter)=="string" and ew.VLHFooter~="" then
             return '<font color="#4DA6FF"><b>'..word..'</b></font>'
         end)
          
-        footerApi:AddText({Text=safe,Properties={RichText=true,Font=Enum.Font.Arcade}})
+        footerApi:AddBadge({Text=safe,Background=Color3.fromRGB(23,23,23),Properties={RichText=true,Font=Enum.Font.Arcade}})
     else
-        footerApi:AddText({Text=text,Properties={Font=Enum.Font.Arcade}})
+        footerApi:AddBadge({Text=text,Background=Color3.fromRGB(23,23,23),Properties={Font=Enum.Font.Arcade}})
     end
 end
 if ew.Version~=nil and tostring(ew.Version)~="" then
@@ -3167,56 +3170,37 @@ end
  
 local VLHActiveDropdownClose=nil
 local appearanceOk,appearanceErr=pcall(function()
-     
-     
-    local bar=Instance.new("Frame")
-    bar.Name="VLHAppearanceSelector"
-    bar.BackgroundColor3=Z.Field
-    bar.BorderSizePixel=0
-    bar.AnchorPoint=Vector2.new(1,0.5)
-    bar.Position=UDim2.new(1,-34,0.5,0)
-    bar.Size=UDim2.fromOffset(142,30)
-    bar.ZIndex=70
-    bar.Parent=gV
-    local function makeAppearanceButton(choice,index)
+    local function makeButton(choice,right)
         local button=Instance.new("TextButton")
-        button.Name="Appearance"..choice
+        button.Name="VLHAppearance"..choice
         button.Text=choice
         button.Font=Enum.Font.GothamBold
         button.TextSize=10
         button.TextColor3=Z.White
         button.AutoButtonColor=false
-        button.BackgroundColor3=Z.Field
+        button.BackgroundColor3=Color3.fromRGB(10,10,10)
         button.BorderSizePixel=0
-        button.Position=UDim2.new((index-1)*0.5,2,0,2)
-        button.Size=UDim2.new(0.5,-3,1,-4)
-        button.ZIndex=71
+        button.AnchorPoint=Vector2.new(1,0.5)
+        button.Position=UDim2.new(1,-right,0.5,0)
+        button.Size=UDim2.fromOffset(69,30)
+        button.ZIndex=70
         button.Active=true
-        button.Parent=bar
+        button.Parent=gV
+        VLHAppearanceButtons[button]=choice
+        button.Activated:Connect(function()VLHSetAppearance(choice)end)
         return button
     end
-    local defaultButton=makeAppearanceButton("Default",1)
-    local animeButton=makeAppearanceButton("Anime",2)
-    VLHAppearanceButtons[defaultButton]="Default"
-    VLHAppearanceButtons[animeButton]="Anime"
-    local lastChoice,lastChoiceTime=nil,0
-    local function choose(choice)
-        local now=os.clock()
-        if choice==lastChoice and now-lastChoiceTime<0.35 then return end
-        lastChoice,lastChoiceTime=choice,now
-        VLHSetAppearance(choice)
-    end
-    defaultButton.Activated:Connect(function()choose("Default")end)
-    animeButton.Activated:Connect(function()choose("Anime")end)
+    local defaultButton=makeButton("Default",107)
+    local animeButton=makeButton("Anime",34)
     fR(d.InputBegan:Connect(function(input)
-        if fP or not fQ or not fZ.Visible or not bar.Parent or VLHActiveDropdownClose then return end
+        if fP or not fQ or not fZ.Visible or not gV.Parent or VLHActiveDropdownClose then return end
         if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
         local position=input.Position
         for button,choice in pairs({[defaultButton]="Default",[animeButton]="Anime"}) do
             local pos,size=button.AbsolutePosition,button.AbsoluteSize
             if size.X>0 and size.Y>0 and position.X>=pos.X and position.X<pos.X+size.X
                 and position.Y>=pos.Y and position.Y<pos.Y+size.Y then
-                choose(choice)
+                VLHSetAppearance(choice)
                 break
             end
         end
