@@ -1,10 +1,6 @@
 -- tertawa tapi terluka -_-
 -- Rexz Is Boss
--- tertawa tapi terluka -_-
--- Rexz Is Boss
 local VLH_DEFAULT_FONT_MODE = "Minecraft"
--- Upgrade folder lama tanpa menimpa file yang sudah ada di folder baru.
--- renamefolder bukan API universal; jika tidak ada, salin dengan aman.
 local VLHFolderMigration={status="not_checked",copied=0,skipped=0,failed=0}
 local function VLHMigrateFolder()
     if type(isfolder)~="function" then VLHFolderMigration.status="unsupported";return end
@@ -74,7 +70,6 @@ local function VLHMigrateFolder()
         end
     end
     copyDirectory("MugiHub","VeloriaHub",0)
-    -- Keep original files when copying: no destructive deletion on partial failure.
     VLHFolderMigration.status=VLHFolderMigration.failed>0 and "copy_incomplete" or "copied"
 end
 VLHMigrateFolder()
@@ -348,10 +343,10 @@ local Z= {
     Accent=Color3.fromRGB(255, 255, 255),
     AccentSoft=Color3.fromRGB(205, 205, 205),
     Dark=Color3.fromRGB(5, 5, 5),
-    Panel=Color3.fromRGB(17, 17, 17),
-    Field=Color3.fromRGB(10, 10, 10),
+    Panel=Color3.fromRGB(10, 10, 10),
+    Field=Color3.fromRGB(8, 8, 8),
     Text=Color3.fromRGB(242, 242, 242),
-    Sub=Color3.fromRGB(150, 150, 150),
+    Sub=Color3.fromRGB(195, 195, 195),
     Off=Color3.fromRGB(46, 46, 46),
     Red=Color3.fromRGB(226, 52, 60),
     RedHover=Color3.fromRGB(255, 84, 92),
@@ -437,7 +432,27 @@ end
 _:SetFontMode(VLH_DEFAULT_FONT_MODE)
 -- Fixed artwork is used on the window and primary panels. It is not a secret.
 local VLH_FIXED_BACKGROUND="https://cdn.phototourl.com/member/2026-11-30-527c3bfd-a11b-4588-8a8e-433baafac4ce.png"
-local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true}
+local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true,DropdownModal=true}
+-- Session-only appearance; panels are weakly tracked so destroyed UI can be collected.
+local VLHAppearance="Anime"
+local VLHAppearancePanels=setmetatable({}, {__mode="k"})
+local VLHAppearanceButtons=setmetatable({}, {__mode="k"})
+local function VLHSetAppearance(mode)
+    local requested=string.lower(tostring(mode or ""))
+    if requested~="anime" and requested~="default" then return false end
+    VLHAppearance=requested=="anime" and "Anime" or "Default"
+    for panel in pairs(VLHAppearancePanels) do
+        pcall(function()panel.ImageTransparency=VLHAppearance=="Anime" and 0.12 or 1 end)
+    end
+    for button,choice in pairs(VLHAppearanceButtons) do
+        pcall(function()
+            local selected=choice==VLHAppearance
+            button.BackgroundColor3=selected and Color3.fromRGB(55,55,55) or Color3.fromRGB(10,10,10)
+            button.TextColor3=selected and Z.White or Z.Sub
+        end)
+    end
+    return true
+end
 function _:Create(a0,a1,a2)
     local fixed=false
     if a0=="Frame" and type(a1)=="table" then
@@ -453,7 +468,7 @@ function _:Create(a0,a1,a2)
         a1.Image=""
         a1.ScaleType=Enum.ScaleType.Fit
         a1.ImageColor3=Color3.fromRGB(190,190,190)
-        a1.ImageTransparency=0.12
+        a1.ImageTransparency=VLHAppearance=="Anime" and 0.12 or 1
     end
     local a3=Instance.new(a0)
     for x,l in pairs(a1) do a3[x]=l end
@@ -462,6 +477,7 @@ function _:Create(a0,a1,a2)
         _:RegisterFontRoot(a3)
     end
     if fixed then
+        VLHAppearancePanels[a3]=true
         task.defer(function()
             if a3.Parent and type(_.SetImage)=="function" then
                 pcall(function() _:SetImage(a3,VLH_FIXED_BACKGROUND) end)
@@ -515,7 +531,7 @@ if a2 and a2:GetAttribute("VLHCompact") then
     if af==42 then af=36 elseif af==54 then af=48 elseif af==46 then af=42 end
 end
 local ah=_:Create(ag and"TextButton"or"Frame", {
-    BackgroundColor3=Color3.fromRGB(15, 15, 15), BackgroundTransparency=0,
+    BackgroundColor3=Color3.fromRGB(10, 10, 10), BackgroundTransparency=0,
     BorderSizePixel=0, Size=UDim2.new(1, 0, 0, af), Name=a0
 }
 
@@ -2544,66 +2560,18 @@ if eX and eW and not self.Loading then eX=false;
 self:SaveConfig(eW, true)end end)end;
 function eq:ClearImageCache()_:ClearImageCache()end;
 function eq:Notify(ew)return self:SetNotification(ew)end;
--- Session log is bounded, local only, and never sent to a server.
-local VLHLogEntries,VLHLogListeners={},{}
-local VLHLogCap=120
-local VLHLastErrorNotice=0
-local VLHInLog=false
-local function VLHLogEmit(kind,source,message)
-    if VLHInLog then return end
-    VLHInLog=true
-    local ok=pcall(function()
-        local timeOk,timestamp=pcall(function() return os.date("%H:%M:%S") end)
-        if not timeOk or type(timestamp)~="string" then timestamp="--:--:--" end
-        local entry={time=timestamp,kind=tostring(kind),source=tostring(source or "VLH"),message=string.sub(tostring(message or ""),1,500)}
-        table.insert(VLHLogEntries,entry)
-        if #VLHLogEntries>VLHLogCap then table.remove(VLHLogEntries,1) end
-        for _,fn in ipairs(VLHLogListeners) do pcall(fn,entry) end
-        if kind=="ERROR" and (VLHLastErrorNotice==0 or os.clock()-VLHLastErrorNotice>=2) then
-            VLHLastErrorNotice=os.clock()
-            pcall(function()eq:SetNotification({Type="error",Title="Error: "..entry.source,Content=entry.message,Delay=6})end)
-        end
-    end)
-    VLHInLog=false
-end
-function eq:AddLog(kind,source,message) VLHLogEmit(kind or "INFO",source,message) end
-function eq:ReportError(source,message) VLHLogEmit("ERROR",source,message) end
-function eq:GetLogs()
-    local out={}
-    for _,v in ipairs(VLHLogEntries) do out[#out+1]={time=v.time,kind=v.kind,source=v.source,message=v.message} end
-    return out
-end
-function eq:ClearLogs()
-    table.clear(VLHLogEntries)
-    for _,fn in ipairs(VLHLogListeners) do pcall(fn,nil) end
-end
-function eq:OnLog(fn)
-    if type(fn)~="function" then return {Disconnect=function()end} end
-    table.insert(VLHLogListeners,fn)
-    return {Disconnect=function()
-        for index,listener in ipairs(VLHLogListeners) do if listener==fn then table.remove(VLHLogListeners,index);break end end
-    end}
-end
--- Roblox reports unhandled errors globally; attribution cannot be guaranteed.
--- Optional for environments that do not expose LogService.
-pcall(function()
-    local service=game:GetService("LogService")
-    service.MessageOut:Connect(function(message,messageType)
-        if messageType==Enum.MessageType.MessageError then VLHLogEmit("ERROR","Runtime (unknown source)",message) end
-    end)
-end)
+-- Legacy Log API compatibility: no storage, listeners, notifications, or UI.
+function eq:AddLog(...) end
+function eq:ReportError(...) end
+function eq:GetLogs() return {} end
+function eq:ClearLogs() end
+function eq:OnLog(...) return {Disconnect=function()end} end
 local function VLHWrapCallback(callback,kind,name,flag)
     if type(callback)~="function" then return callback end
+    if not flag then return callback end
     return function(...)
-        local args=table.pack(...)
-        if flag then eq:MarkDirty() end
-        if kind=="AddToggle" then
-            VLHLogEmit("FEATURE",name,args[1] and "Enabled" or "Disabled")
-        elseif kind=="AddButton" then VLHLogEmit("FEATURE",name,"Executed")
-        elseif kind=="OnPress" then VLHLogEmit("FEATURE",name,"Keybind pressed") end
-        local results=table.pack(pcall(callback,table.unpack(args,1,args.n)))
-        if not results[1] then VLHLogEmit("ERROR",name,results[2]);return end
-        return table.unpack(results,2,results.n)
+        eq:MarkDirty()
+        return callback(...)
     end
 end
 
@@ -2982,7 +2950,7 @@ local gG=_:Create("Frame", {
 
 , g0)local gH=_:Create("Frame", {
     AnchorPoint=Vector2.new(0, 1), BackgroundColor3=Color3.fromRGB(13, 13, 13), BackgroundTransparency=0,
-    BorderSizePixel=0, Position=UDim2.new(0, 0, 1, -6), Size=UDim2.new(1, -4, 0, 32), Name="SBC"
+    BorderSizePixel=0, Position=UDim2.new(0, 0, 1, -42), Size=UDim2.new(1, -4, 0, 32), Name="SBC"
 }
 
 , gG)_:Corner(gH, 7)local gI=_:Stroke(gH, Z.White, 0.88, 1)local gJ=_:MakeIcon(gH, "search", {
@@ -3016,14 +2984,29 @@ _:Tween(gI, 0.15, {
 }
 
 , gL)local gO=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=0, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(1, -4, 1, -44), Name="ScrollTab"
+    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=0, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, 2), Size=UDim2.new(1, -4, 1, -80), Name="ScrollTab"
 }
 
 , gG)_:Create("UIListLayout", {
     Padding=UDim.new(0, 3), SortOrder=Enum.SortOrder.LayoutOrder
 }
 
-, gO)local gP=type(ew.Profile)=="table"and ew.Profile or {}
+, gO)-- Two persistent controls sit in the left sidebar, above the profile bar.
+local appearanceBar=_:Create("Frame",{Name="VLHAppearanceSelector",BackgroundColor3=Z.Field,
+    BorderSizePixel=0,AnchorPoint=Vector2.new(0,1),Position=UDim2.new(0,0,1,-6),
+    Size=UDim2.new(1,-4,0,30)},gG)
+_:Corner(appearanceBar,7)_:Stroke(appearanceBar,Z.White,0.85,1)
+local function appearanceButton(choice,index)
+    local button=_:Create("TextButton",{Name="Appearance"..choice,Text=choice,Font=Enum.Font.GothamBold,
+        TextSize=10,AutoButtonColor=false,BorderSizePixel=0,
+        Position=UDim2.new((index-1)*0.5,2,0,2),Size=UDim2.new(0.5,-3,1,-4)},appearanceBar)
+    _:Corner(button,6)
+    VLHAppearanceButtons[button]=choice
+    button.Activated:Connect(function()VLHSetAppearance(choice)end)
+end
+appearanceButton("Default",1);appearanceButton("Anime",2)
+VLHSetAppearance(VLHAppearance)
+local gP=type(ew.Profile)=="table"and ew.Profile or {}
 
 local gQ= {
     Small= {
@@ -3071,7 +3054,7 @@ local gU=math.clamp(tonumber(gP.RainbowSpeed or ew.ProfileRainbowSpeed)or 4, 1, 
 , gV)_:Round(gY)_:Stroke(gY, Z.White, 0.4, 1.2)local function gZ(a0)if#a0<=3 then return a0 end;
 return a0:sub(1, 3).."***"end;
 local g_=_:Label(gV, {
-    Text=i.DisplayName.."\n@"..i.Name, TextColor3=Z.Text, TextSize=10, TextTruncate=Enum.TextTruncate.AtEnd, TextYAlignment=Enum.TextYAlignment.Center, Position=UDim2.new(0, 50, 0, 0), Size=UDim2.new(0, math.max(30,fH-56), 1, 0), Name="WelcomeLabel"
+    Text="Veloria Hub User", TextColor3=Z.Text, TextSize=10, TextWrapped=true, TextTruncate=Enum.TextTruncate.AtEnd, TextYAlignment=Enum.TextYAlignment.Center, Position=UDim2.new(0, 50, 0, 0), Size=UDim2.new(0, math.max(30,fH-56), 1, 0), Name="WelcomeLabel"
 }
 
 )
@@ -3273,7 +3256,7 @@ fR(d.InputEnded:Connect(function(input)
 end))
 local h0=nil;
 local function h1(a0)gS=gR(a0)local co=gQ[gS]gV.Size=UDim2.new(1, 0, 0, co.Footer)gY.Size=UDim2.new(0, co.Avatar, 0, co.Avatar)g_.Position=UDim2.new(0, co.Avatar+22, 0, 0)g_.Size=UDim2.new(0, math.max(30,fH-co.Avatar-28), 1, 0)g_.TextSize=co.Text;
-gO.Size=UDim2.new(1, -4, 1, -44)end;
+gO.Size=UDim2.new(1, -4, 1, -80)end;
 local function h2(h3, h4)gT=h3==true;
 if tonumber(h4)then gU=math.clamp(tonumber(h4), 1, 30)end;
 if h0 then pcall(function()h0:Cancel()end)h0=nil end;
@@ -3296,7 +3279,7 @@ g_.TextStrokeTransparency=1 end end;
 h1(gS)if gT then h2(true)end;
 task.spawn(function()local k, z=pcall(function()return a:GetUserThumbnailAsync(i.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)end)if k and z then gY.Image=z end end)local h5=_:Create("Frame", {
     BackgroundColor3=Color3.fromRGB(14, 14, 14), BackgroundTransparency=0, BorderSizePixel=0, ClipsDescendants=true,
-    AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 5, 1, -96), Size=UDim2.new(0, fH-4, 0, 0),
+    AnchorPoint=Vector2.new(0, 1), Position=UDim2.new(0, 5, 1, -132), Size=UDim2.new(0, fH-4, 0, 0),
     Visible=false, ZIndex=20, Name="SearchPopup"
 }
 
@@ -3433,8 +3416,10 @@ hF=ht.Position;
 P.Changed:Connect(function()if P.UserInputState==Enum.UserInputState.End then hD=false end end)end end)fR(d.InputChanged:Connect(function(P)if hD and(P.UserInputType==Enum.UserInputType.MouseMovement or P.UserInputType==Enum.UserInputType.Touch)then local aq=P.Position-hE;
 if math.abs(aq.X)+math.abs(aq.Y)>6 then hG=true end;
 if hG then ht.Position=UDim2.new(hF.X.Scale, hF.X.Offset+aq.X, hF.Y.Scale, hF.Y.Offset+aq.Y)hA()end end end))local hH=function()end;
+local VLHActiveDropdownClose=nil
 local function hI(eP)if fP then return end;
 fQ=eP;
+if not eP and VLHActiveDropdownClose then VLHActiveDropdownClose() end
 hH()if eP then ht.Visible=hp=="Draggable";
 fZ.Visible=true;
 _:Tween(f_, 0.3, {
@@ -4289,6 +4274,8 @@ k4.Open( {
 }
 
 )end;
+function fL:SetAppearance(mode)return VLHSetAppearance(mode)end
+function fL:GetAppearance()return VLHAppearance end
 function fL:SetIcon(g8)ge(g8)end;
 function fL:SetBackground(g8, ed)return false,"Background VLH bersifat tetap." end;
 function fL:ClearBackground()return false,"Background VLH bersifat tetap." end;
@@ -5041,16 +5028,16 @@ local md=ma.Multi==true or ma.Multiple==true or ma.MultiSelect==true;
 local me=tonumber(ma.Max)local mf=ma.Deletable==true;
 local mg=ma.OnDelete;
 local mh=ma.ConfirmDelete~=false;
-local mi=ma.DeleteIcon or"trash"local mj=ma.Empty or "Belum ada data";
+local mi=ma.DeleteIcon or"trash"local mj=ma.Empty or "No options available";
 local dropdownDescription=tostring(ma.Description or ma.Content or "")
 local dropdownHasDescription=dropdownDescription~=""
 local mk,
 ml,
 mm,
 mn=dropdownHasDescription and 60 or (compactMode and 42 or 46),
-28,
+38,
 140,
-28;
+36;
 local mo,
 mp=_:Card(l7, dropdownHasDescription and mk or 46, mb.."Dropdown", false)lc(mo)mo.ClipsDescendants=true;
 local mq=_:Create("TextButton", {
@@ -5082,28 +5069,61 @@ local mr=_:MakeIcon(dropdownField, "chevron-down", {
 }
 
 )local ms=mr.Instance;
-local di=_:Create("Frame", {
-    BackgroundTransparency=1, BorderSizePixel=0, Position=UDim2.new(0, 0, 0, mk), Size=UDim2.new(1, 0, 1, -mk), Name="Body"
-}
-
-, mo)_:Create("Frame", {
-    BackgroundColor3=Z.White, BackgroundTransparency=0.92, BorderSizePixel=0, Position=UDim2.new(0, 8, 0, 0), Size=UDim2.new(1, -16, 0, 1), Name="Divider"
-}
-
-, di)local mt=#mc>7 or ma.Filter==true or ma.Search==true or ma.Searchable==true or ma.EnableSearch==true;
-local mu=mt and mn+4 or 0;
-local mv;
-if mt then mv=_:Create("TextBox", {
-    Font=Enum.Font.Gotham, Text="", PlaceholderText="Filter...", PlaceholderColor3=Z.Sub, TextColor3=Z.Text, TextSize=10, TextXAlignment=Enum.TextXAlignment.Left, ClearTextOnFocus=false, BackgroundColor3=Z.Field, BorderSizePixel=0, ClipsDescendants=true, Position=UDim2.new(0, 6, 0, 6), Size=UDim2.new(1, -12, 0, mn-4), Name="Filter"
-}
-
-, di)_:Round(mv)_:Stroke(mv, Z.White, 0.88, 1)_:Create("UIPadding", {
-    PaddingLeft=UDim.new(0, 8), PaddingRight=UDim.new(0, 8)
-}
-
-, mv)end;
+-- Modal dropdown: separate from the clipped card, fitted to small screens.
+local overlay=_:Create("TextButton",{
+    Name="DropdownOverlay",Text="",AutoButtonColor=false,BorderSizePixel=0,
+    BackgroundColor3=Z.Black,BackgroundTransparency=0.4,Size=UDim2.fromScale(1,1),
+    Visible=false,ZIndex=200
+},fX)
+local dialog=_:Create("Frame",{
+    Name="DropdownModal",AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),
+    Size=UDim2.fromScale(0.92,0.84),BackgroundColor3=Z.Panel,BorderSizePixel=0,ClipsDescendants=true
+},overlay)
+_:Create("UISizeConstraint",{MaxSize=Vector2.new(430,440)},dialog)
+_:Corner(dialog,12)_:Stroke(dialog,Z.White,0.8,1)
+local shade=_:Create("Frame",{Name="DropdownShade",BackgroundColor3=Z.Black,BackgroundTransparency=0.17,
+    BorderSizePixel=0,Size=UDim2.fromScale(1,1)},dialog)
+local title=_:Label(shade,{Name="DropdownTitle",Text=mb,TextColor3=Z.White,TextSize=13,
+    Position=UDim2.fromOffset(14,8),Size=UDim2.new(1,-62,0,20)})
+local count=_:Label(shade,{Name="DropdownCount",Text="0 selected",TextColor3=Z.Sub,TextSize=10,
+    Position=UDim2.fromOffset(14,28),Size=UDim2.new(1,-60,0,16)})
+local close=_:Create("TextButton",{Name="DropdownClose",Text="×",TextColor3=Z.Text,TextSize=20,
+    Font=Enum.Font.GothamBold,BackgroundColor3=Z.Field,BorderSizePixel=0,AutoButtonColor=false,
+    Position=UDim2.new(1,-42,0,10),Size=UDim2.fromOffset(30,30)},shade)
+_:Corner(close,7)_:Stroke(close,Z.White,0.82,1)
+local di=_:Create("Frame",{Name="DropdownBody",BackgroundTransparency=1,BorderSizePixel=0,
+    Position=UDim2.fromOffset(10,50),Size=UDim2.new(1,-20,1,-102)},shade)
+local mt=true
+local mu=mn+4
+local mv=_:Create("TextBox",{
+    Font=Enum.Font.Gotham,Text="",PlaceholderText="Search...",PlaceholderColor3=Z.Sub,
+    TextColor3=Z.White,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,ClearTextOnFocus=false,
+    BackgroundColor3=Z.Field,BorderSizePixel=0,ClipsDescendants=true,
+    Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,0,mn),Name="Filter"
+},di)
+_:Corner(mv,7)_:Stroke(mv,Z.White,0.82,1)_:Create("UIPadding",{
+    PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)
+},mv)
+local confirmPanel=_:Create("Frame",{Name="ConfirmAll",Visible=false,BackgroundColor3=Color3.fromRGB(50,38,9),
+    BorderSizePixel=0,Position=UDim2.fromOffset(0,40),Size=UDim2.new(1,0,0,38)},di)
+_:Corner(confirmPanel,7)_:Stroke(confirmPanel,Color3.fromRGB(235,165,35),0.55,1)
+_:Label(confirmPanel,{Text="Select all available options?",TextColor3=Color3.fromRGB(255,187,65),
+    TextSize=10,Position=UDim2.fromOffset(8,0),Size=UDim2.new(1,-140,1,0)})
+local function makeModalButton(parent,name,text,position,size,primary)
+    local button=_:Create("TextButton",{Name=name,Text=text,Font=Enum.Font.GothamBold,TextSize=11,
+        TextColor3=primary and Z.Black or Z.Text,BackgroundColor3=primary and Z.White or Z.Field,
+        BorderSizePixel=0,AutoButtonColor=false,Position=position,Size=size},parent)
+    _:Corner(button,7)_:Stroke(button,Z.White,primary and 1 or 0.8,1)
+    return button
+end
+local cancelAll=makeModalButton(confirmPanel,"CancelAll","Cancel",UDim2.new(1,-132,0,5),UDim2.fromOffset(58,28),false)
+local confirmAll=makeModalButton(confirmPanel,"ConfirmAllButton","Select All",UDim2.new(1,-68,0,5),UDim2.fromOffset(62,28),true)
+local clear=makeModalButton(shade,"Clear","Clear",UDim2.new(0,10,1,-43),UDim2.new(0.32,-8,0,33),false)
+local all=makeModalButton(shade,"All","All",UDim2.new(0.33,2,1,-43),UDim2.new(0.33,-6,0,33),false)
+local done=makeModalButton(shade,"Done","Done",UDim2.new(0.67,0,1,-43),UDim2.new(0.33,-10,0,33),true)
+all.Visible=md
 local eh=_:Create("ScrollingFrame", {
-    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=2, ScrollBarImageColor3=Z.White, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 4, 0, 6+mu), Size=UDim2.new(1, -8, 0, 0), Name="OptionHolder"
+    Active=true, BackgroundTransparency=1, BorderSizePixel=0, CanvasSize=UDim2.new(0, 0, 0, 0), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=2, ScrollBarImageColor3=Z.White, ScrollingDirection=Enum.ScrollingDirection.Y, Position=UDim2.new(0, 0, 0, mu), Size=UDim2.new(1, 0, 1, -mu), Name="OptionHolder"
 }
 
 , di)local mw=_:Create("UIListLayout", {
@@ -5123,17 +5143,15 @@ local function mC()local aI= {}
 for I,
 a0 in ipairs(mB)do if mz[a0]then table.insert(aI, a0)end end;
 return aI end;
-local function mD()return math.min(mw.AbsoluteContentSize.Y, mm)end;
-local function mE()local mF=mD()eh.Size=UDim2.new(1, -8, 0, mF)local e9=mk;
-if mx then e9=mk+6+mu+mF+6 end;
-_:Tween(mo, 0.22, {
-    Size=UDim2.new(1, 0, 0, e9)
-}
-
-)end;
+local function mE()
+    local top=mu+(confirmPanel.Visible and 42 or 0)
+    eh.Position=UDim2.fromOffset(0,top)
+    eh.Size=UDim2.new(1,0,1,-top)
+end;
 mw:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()if mx then mE()end end)local function mG(mH, eP, eo)local mI=mA[mH]if not mI then return end;
 local mJ=eP and 0.88 or 1;
-local mK=eP and UDim2.new(0, 3, 0, 12)or UDim2.new(0, 3, 0, 0)local mL=eP and Z.White or Z.Sub;
+local mK=eP and UDim2.new(0, 3, 0, 12)or UDim2.new(0, 3, 0, 0)local mL=eP and Z.White or Z.Text;
+if mI.Check then mI.Check.Visible=eP end
 if eo then _:Tween(mI.Frame, 0.18, {
     BackgroundTransparency=mJ
 }
@@ -5149,11 +5167,18 @@ if eo then _:Tween(mI.Frame, 0.18, {
 )else mI.Frame.BackgroundTransparency=mJ;
 mI.Bar.Size=mK;
 mI.Label.TextColor3=mL end end;
-local function mM()local mN=mC()if#mN==0 then lU.Text="None"lU.TextColor3=Z.Sub else local cR=mN[1]if#mN==2 then cR=mN[1]..", "..mN[2]elseif#mN>2 then cR=mN[1]..", "..mN[2].." +"..#mN-2 end;
+local function mM()local mN=mC()
+count.Text=tostring(#mN).." / "..tostring(#mB).." selected"
+if#mN==0 then lU.Text="None"lU.TextColor3=Z.Sub else local cR=mN[1]if#mN==2 then cR=mN[1]..", "..mN[2]elseif#mN>2 then cR=mN[1]..", "..mN[2].." +"..#mN-2 end;
 lU.Text=cR;
 lU.TextColor3=Z.White end end;
 local function mO(fA)mM()if not fA then task.spawn(li, mC())end end;
-local function mP(eP)mx=eP;
+local function mP(eP)
+if eP and VLHActiveDropdownClose then VLHActiveDropdownClose() end
+mx=eP;
+overlay.Visible=eP
+if eP then VLHActiveDropdownClose=function()mP(false)end else VLHActiveDropdownClose=nil;confirmPanel.Visible=false end
+mE()
 _:Tween(ms, 0.22, {
     Rotation=eP and 180 or 0
 }
@@ -5213,13 +5238,19 @@ dH in ipairs(mX)do local mU=tostring(dH)if not mA[mU]then local mY=_:Create("Tex
 }
 
 , mY)_:Round(mZ)local m_=_:Label(mY, {
-    Font=Enum.Font.GothamMedium, Text=mU, TextColor3=Z.Sub, TextSize=11, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 12, 0, 0), Size=UDim2.new(1, mf and-38 or-16, 1, 0), Name="OptionLabel"
+    Font=Enum.Font.GothamMedium, Text=mU, TextColor3=Z.Text, TextSize=12, TextTruncate=Enum.TextTruncate.AtEnd, Position=UDim2.new(0, 34, 0, 0), Size=UDim2.new(1, mf and -78 or -62, 1, 0), Name="OptionLabel"
 }
 
-)mA[mU]= {
+)local iconMap=type(ma.OptionIcons)=="table" and ma.OptionIcons or {}
+local rowIcon=iconMap[mU] or "circle-dot"
+_:MakeIcon(mY,rowIcon,{Size=UDim2.fromOffset(17,17),Position=UDim2.new(0,10,0.5,-8),Color=Z.White,Name="OptionIcon"})
+local check=_:MakeIcon(mY,"check",{Size=UDim2.fromOffset(16,16),Position=UDim2.new(1,mf and -40 or -24,0.5,-8),Color=Z.White,Name="SelectedCheck"})
+if check and check.Instance then check.Instance.Visible=false end
+mA[mU]= {
     Frame=mY,
     Bar=mZ,
-    Label=m_
+    Label=m_,
+    Check=check and check.Instance
 }
 
 if mf then local n0=_:Create("TextButton", {
@@ -5283,6 +5314,17 @@ if#mB==0 and mj then my=_:Label(eh, {
 )end;
 mM()mV()end;
 mW(mc)if cL~=nil then mQ(mS(cL), false)end;
+close.Activated:Connect(function()mP(false)end)
+done.Activated:Connect(function()mP(false)end)
+overlay.Activated:Connect(function()mP(false)end)
+clear.Activated:Connect(function()mQ({},false);confirmPanel.Visible=false;mE()end)
+all.Activated:Connect(function()confirmPanel.Visible=true;mE()end)
+cancelAll.Activated:Connect(function()confirmPanel.Visible=false;mE()end)
+confirmAll.Activated:Connect(function()
+    local values={};for _,value in ipairs(mB) do if not me or #values<me then table.insert(values,value) end end
+    mQ(values,false);confirmPanel.Visible=false;mE()
+end)
+mo.Destroying:Connect(function()if mx then mP(false)end;overlay:Destroy()end)
 mq.MouseEnter:Connect(function()if not mx then _:Tween(mp, 0.15, {
     Transparency=0.7
 }
@@ -6527,40 +6569,6 @@ function fL:AddTab(config,icon)
     return tab
 end
 fL.VLHTab=fL.AddTab
--- Log category pinned to the bottom. Use original functions to avoid treating this as a user's first tab.
-local logGroup=originalAddGroup(fL,"Logs",{Collapsible=true,Collapsed=false})
-logGroup.Frame.LayoutOrder=2000000000
-local previousGroup=activeTabGroup
-activeTabGroup=logGroup
-local logTab=originalAddTab(fL,{Name="Log",Icon="file-text"})
-activeTabGroup=previousGroup
-local logActions=logTab:AddSection({Name="Log Controls"})
-local logEntriesSection=logTab:AddSection({Name="Activity History"})
-local logRows={}
-local function drawLog(entry)
-    if fP then return end
-    if entry==nil then
-        for _,row in ipairs(logRows) do if row.Label and row.Label.Parent then row.Label:Destroy() end end
-        table.clear(logRows)
-        return
-    end
-    local prefix=entry.kind=="ERROR" and "[ERROR]" or entry.kind=="FEATURE" and "[FEATURE]" or "[INFO]"
-    local row=logEntriesSection:AddLabel("["..entry.time.."] "..prefix.." "..entry.source.." — "..entry.message)
-    table.insert(logRows,row)
-    if #logRows>VLHLogCap then local first=table.remove(logRows,1);if first.Label and first.Label.Parent then first.Label:Destroy() end end
-end
-for _,entry in ipairs(eq:GetLogs()) do drawLog(entry) end
-local logConnection=eq:OnLog(drawLog)
-fR(logConnection)
-logActions:AddButton({Name="Copy Logs",Icon="copy",Callback=function()
-    local lines={}
-    for _,entry in ipairs(eq:GetLogs()) do
-        lines[#lines+1]=string.format("[%s] [%s] %s: %s",entry.time,entry.kind,entry.source,entry.message)
-    end
-    local ok=type(setclipboard)=="function" and pcall(setclipboard,table.concat(lines,"\n"))
-    eq:SetNotification({Type=ok and "success" or "warning",Content=ok and "Logs copied. Check for sensitive information before sharing." or "Clipboard is unavailable."})
-end})
-logActions:AddButton({Name="Clear Logs",Icon="trash",Confirm="Clear this session's log history?",Callback=function()eq:ClearLogs()end})
 function fL:GetLogs()return eq:GetLogs()end
 function fL:ClearLogs()return eq:ClearLogs()end
 function fL:ReportError(source,message)return eq:ReportError(source,message)end
