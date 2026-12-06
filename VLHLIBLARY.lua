@@ -358,6 +358,10 @@ local Z= {
 }
 
 local _= {}
+local VLHAppearance="Anime"
+local VLHAppearancePanels={}
+local VLHAppearanceSelectors={}
+local VLHSetAppearance
 
 do _.ColorRGB=Z.Accent;
 _.Theme=Z;
@@ -437,10 +441,7 @@ _:SetFontMode(VLH_DEFAULT_FONT_MODE)
 local VLH_FIXED_BACKGROUND="https://cdn.phototourl.com/member/2026-11-30-527c3bfd-a11b-4588-8a8e-433baafac4ce.png"
 local VLH_FIXED_PANELS={DialogFrame=true,ColorPanel=true,Popup=true,ExitConfirm=true,SearchPopup=true,CustomNotify=true,DropdownModal=true}
  
-local VLHAppearance="Anime"
-local VLHAppearancePanels={}
-local VLHAppearanceSelectors={}
-local function VLHSetAppearance(mode)
+VLHSetAppearance=function(mode)
     local requested=string.lower(tostring(mode or ""))
     if requested~="anime" and requested~="default" then return false end
     VLHAppearance=requested=="anime" and "Anime" or "Default"
